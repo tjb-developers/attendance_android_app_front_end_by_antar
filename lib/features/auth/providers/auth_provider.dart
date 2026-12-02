@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/employee.dart';
-import '../../notifications/services/notification_service.dart';
 import '../data/auth_repository.dart';
 
 class AuthState {
@@ -50,12 +49,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(isLoading: true);
     try {
       final employee = await _repository.getCurrentEmployee();
-      if (employee != null && employee.id.isNotEmpty) {
-        NotificationService().syncFcmContext(
-          employeeId: employee.id,
-          officeId: employee.officeId,
-        );
-      }
       state = state.copyWith(
         employee: employee,
         isLoading: false,
@@ -82,12 +75,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
         rememberMe: rememberMe,
       );
-      if (employee.id.isNotEmpty) {
-        NotificationService().syncFcmContext(
-          employeeId: employee.id,
-          officeId: employee.officeId,
-        );
-      }
       state = state.copyWith(employee: employee, isLoading: false);
       return true;
     } catch (e) {
@@ -101,7 +88,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> signOut() async {
     state = state.copyWith(isLoading: true);
-    await NotificationService().clearFcmContext();
     await _repository.signOut();
     state = const AuthState(isInitialized: true);
   }

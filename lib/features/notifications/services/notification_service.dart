@@ -1,22 +1,9 @@
 import 'dart:convert';
 
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-import '../../../core/network/api_client.dart';
 import '../domain/app_notification.dart';
-
-@pragma('vm:entry-point')
-Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  try {
-    await Firebase.initializeApp();
-    debugPrint('[FCM] Background message received: ${message.messageId}');
-  } catch (e) {
-    debugPrint('[FCM] Background handler error: $e');
-  }
-}
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -35,14 +22,8 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   bool _isInitialized = false;
-  bool _fcmInitialized = false;
-  String? _fcmToken;
-  String? _activeEmployeeId;
-  String? _activeOfficeId;
   String? _pendingRoute;
   void Function(String route)? _onRouteTap;
-
-  String? get fcmToken => _fcmToken;
 
   void setNavigationHandler(void Function(String route) handler) {
     _onRouteTap = handler;
@@ -60,158 +41,48 @@ class NotificationService {
       List.unmodifiable(_inMemoryNotifications);
 
   Future<void> initialize() async {
-    if (!_isInitialized) {
-      try {
-        const androidSettings = AndroidInitializationSettings(
-          '@mipmap/ic_launcher',
-        );
-        const initSettings = InitializationSettings(android: androidSettings);
-
-        await _localNotifications.initialize(
-          settings: initSettings,
-          onDidReceiveNotificationResponse: (details) {
-            debugPrint(
-              '[NotificationService] Notification tapped: ${details.payload}',
-            );
-            _handleLocalNotificationTap(details.payload);
-          },
-        );
-
-        final androidPlugin = _localNotifications
-            .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin
-            >();
-        await androidPlugin?.createNotificationChannel(_defaultChannel);
-        await androidPlugin?.requestNotificationsPermission();
-
-        _isInitialized = true;
-        debugPrint('[NotificationService] Local notifications initialized.');
-      } catch (e) {
-        debugPrint('[NotificationService] Initialization error: $e');
-      }
-    }
-
-    await _initializeFcm();
-  }
-
-  Future<void> _initializeFcm() async {
-    if (_fcmInitialized) return;
+    if (_isInitialized) return;
     try {
-      final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
+      const androidSettings = AndroidInitializationSettings(
+        '@mipmap/ic_launcher',
       );
-      await messaging.setForegroundNotificationPresentationOptions(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
+      const initSettings = InitializationSettings(android: androidSettings);
 
-      messaging.onRegistered.listen((newToken) {
-        _fcmToken = newToken;
-        debugPrint('[NotificationService] FCM Token: $newToken');
-        if (_activeEmployeeId != null) {
-          _registerTokenWithBackend(_activeEmployeeId!, _activeOfficeId);
-        }
-      });
-      await messaging.register();
-      try {
-        await messaging.subscribeToTopic('all_employees');
-      } catch (_) {}
-
-      FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
-      FirebaseMessaging.onMessageOpenedApp.listen((message) {
-        debugPrint(
-          '[NotificationService] Notification opened app: ${message.messageId}',
-        );
-        final route = _resolveRoute(message.data);
-        _onRouteTap?.call(route);
-      });
-
-      final initialMessage = await messaging.getInitialMessage();
-      if (initialMessage != null) {
-        debugPrint(
-          '[NotificationService] Launched from notification: ${initialMessage.messageId}',
-        );
-        _pendingRoute = _resolveRoute(initialMessage.data);
-      }
-
-      _fcmInitialized = true;
-    } catch (e) {
-      debugPrint('[NotificationService] FCM initialization skipped/error: $e');
-    }
-  }
-
-  String _sanitizeTopic(String raw) =>
-      raw.replaceAll(RegExp(r'[^a-zA-Z0-9\-_.~%]'), '_');
-
-  Future<void> syncFcmContext({
-    required String employeeId,
-    String? officeId,
-  }) async {
-    if (employeeId.isEmpty) return;
-    _activeEmployeeId = employeeId;
-    _activeOfficeId = officeId;
-
-    try {
-      final messaging = FirebaseMessaging.instance;
-      await messaging.subscribeToTopic('all_employees');
-      await messaging.subscribeToTopic(
-        'employee_${_sanitizeTopic(employeeId)}',
-      );
-      if (officeId != null && officeId.isNotEmpty) {
-        await messaging.subscribeToTopic('office_${_sanitizeTopic(officeId)}');
-      }
-    } catch (e) {
-      debugPrint('[NotificationService] Topic subscription skipped/error: $e');
-    }
-
-    await _registerTokenWithBackend(employeeId, officeId);
-  }
-
-  Future<void> clearFcmContext() async {
-    final empId = _activeEmployeeId;
-    final officeId = _activeOfficeId;
-    _activeEmployeeId = null;
-    _activeOfficeId = null;
-
-    try {
-      final messaging = FirebaseMessaging.instance;
-      if (empId != null && empId.isNotEmpty) {
-        await messaging.unsubscribeFromTopic(
-          'employee_${_sanitizeTopic(empId)}',
-        );
-      }
-      if (officeId != null && officeId.isNotEmpty) {
-        await messaging.unsubscribeFromTopic(
-          'office_${_sanitizeTopic(officeId)}',
-        );
-      }
-    } catch (e) {
-      debugPrint('[NotificationService] Topic unsubscribe skipped/error: $e');
-    }
-  }
-
-  Future<void> _registerTokenWithBackend(
-    String employeeId,
-    String? officeId,
-  ) async {
-    final token = _fcmToken;
-    if (!ApiConfig.isConfigured || token == null || token.isEmpty) return;
-    try {
-      await ApiClient().post(
-        '/notifications/register-token',
-        body: {
-          'fcm_token': token,
-          'platform': 'android',
-          'emp_id': employeeId,
-          if (officeId != null && officeId.isNotEmpty) 'office_id': officeId,
+      await _localNotifications.initialize(
+        settings: initSettings,
+        onDidReceiveNotificationResponse: (details) {
+          debugPrint(
+            '[NotificationService] Notification tapped: ${details.payload}',
+          );
+          _handleLocalNotificationTap(details.payload);
         },
       );
+
+      final launchDetails = await _localNotifications
+          .getNotificationAppLaunchDetails();
+      if (launchDetails?.didNotificationLaunchApp == true) {
+        final payload = launchDetails?.notificationResponse?.payload;
+        if (payload != null && payload.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is Map<String, dynamic>) {
+              _pendingRoute = _resolveRoute(decoded);
+            }
+          } catch (_) {}
+        }
+      }
+
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await androidPlugin?.createNotificationChannel(_defaultChannel);
+      await androidPlugin?.requestNotificationsPermission();
+
+      _isInitialized = true;
+      debugPrint('[NotificationService] Local notifications initialized.');
     } catch (e) {
-      debugPrint('[NotificationService] Token registration notice: $e');
+      debugPrint('[NotificationService] Initialization error: $e');
     }
   }
 
@@ -252,8 +123,9 @@ class NotificationService {
         type.contains('calendar') ||
         type.contains('overtime') ||
         type.contains('office_work_approved') ||
-        type.contains('office_work_rejected')) {
-      return '/calendar';
+        type.contains('office_work_rejected') ||
+        type.contains('office_visit')) {
+      return '/notifications';
     }
     if (type.contains('break')) {
       return '/tea-break';
@@ -264,26 +136,6 @@ class NotificationService {
       return '/home';
     }
     return '/notifications';
-  }
-
-  Future<void> _handleForegroundMessage(RemoteMessage message) async {
-    final notification = message.notification;
-    final title =
-        notification?.title ??
-        message.data['title']?.toString() ??
-        'Attendance Tracker';
-    final body =
-        notification?.body ?? message.data['body']?.toString() ?? '';
-
-    if (title.isEmpty && body.isEmpty) return;
-
-    await showNotification(
-      title: title,
-      message: body,
-      notificationType:
-          message.data['type']?.toString() ?? 'push_notification',
-      metadata: message.data.isEmpty ? null : message.data,
-    );
   }
 
   Future<void> showNotification({

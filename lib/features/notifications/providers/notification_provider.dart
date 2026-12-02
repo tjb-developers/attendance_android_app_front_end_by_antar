@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/network/api_client.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../domain/announcement.dart';
+import '../services/notification_service.dart';
 
 class NotificationState {
   const NotificationState({
@@ -48,26 +51,75 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
   }
   final AnnouncementRepository repository;
   final String? employeeId;
+  Timer? _pollTimer;
   int _revision = 0;
   String get _key => 'portal.announcements.read.$employeeId';
-  Future<void> loadNotifications() async {
+  String get _seenKey => 'portal.notifications.seen.$employeeId';
+
+  void startPolling() {
+    if (_pollTimer != null || employeeId == null || employeeId!.isEmpty) return;
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => loadNotifications(silent: true),
+    );
+  }
+
+  void stopPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  @override
+  void dispose() {
+    stopPolling();
+    super.dispose();
+  }
+
+  Future<void> loadNotifications({bool silent = false}) async {
     if (employeeId == null) return;
     final rev = ++_revision;
-    state = NotificationState(
-      notices: state.notices,
-      readIds: state.readIds,
-      loading: true,
-    );
+    if (!silent) {
+      state = NotificationState(
+        notices: state.notices,
+        readIds: state.readIds,
+        loading: true,
+      );
+    }
     try {
       final notices = await repository.load(employeeId!);
       Set<String> saved = {};
+      Set<String> seen = {};
+      SharedPreferences? prefs;
       try {
-        saved =
-            (await SharedPreferences.getInstance())
-                .getStringList(_key)
-                ?.toSet() ??
-            {};
+        prefs = await SharedPreferences.getInstance();
+        saved = prefs.getStringList(_key)?.toSet() ?? {};
+        seen = prefs.getStringList(_seenKey)?.toSet() ?? {};
       } catch (_) {}
+
+      final isFirstSync = seen.isEmpty;
+      final newUnread = isFirstSync
+          ? <Announcement>[]
+          : notices
+                .where(
+                  (n) => !n.read && !saved.contains(n.id) && !seen.contains(n.id),
+                )
+                .toList();
+
+      for (final n in newUnread.take(3)) {
+        await NotificationService().showNotification(
+          title: n.title.isNotEmpty ? n.title : n.sender,
+          message: n.message,
+          notificationType: n.type,
+        );
+      }
+
+      if (prefs != null && notices.isNotEmpty) {
+        final updatedSeen = {...seen, ...notices.map((n) => n.id)};
+        try {
+          await prefs.setStringList(_seenKey, updatedSeen.toList());
+        } catch (_) {}
+      }
+
       if (mounted && rev == _revision) {
         state = NotificationState(
           notices: notices,
@@ -75,7 +127,7 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
         );
       }
     } catch (_) {
-      if (mounted && rev == _revision) {
+      if (mounted && rev == _revision && !silent) {
         state = NotificationState(
           notices: state.notices,
           readIds: state.readIds,

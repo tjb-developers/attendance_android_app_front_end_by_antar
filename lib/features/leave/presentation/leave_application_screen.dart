@@ -91,9 +91,6 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
     final today = DateFormat('dd MMM yyyy').format(DateTime.now());
     final days = _daysCount;
     return [
-      'APPLICATION FOR LEAVE',
-      'Attendance Tracker by TJB',
-      '',
       'Date: $today',
       '',
       'To,',
@@ -187,77 +184,18 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
           header: const DutyHeader(title: 'Application Preview', overlap: 0),
           children: [
             PortalCard(
-              padding: EdgeInsets.zero,
+              padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-                    decoration: BoxDecoration(
-                      gradient: portalGradient,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(20),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'APPLICATION FOR LEAVE',
-                              style: portalType(
-                                15,
-                                weight: FontWeight.w800,
-                                color: Colors.white,
-                                spacing: 0.8,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: .18),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                '$days ${days == 1 ? "Day" : "Days"} • $_type',
-                                style: portalType(
-                                  11.5,
-                                  weight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          officeName,
-                          style: portalType(
-                            12.5,
-                            color: const Color(0xffd7eef5),
-                          ),
-                        ),
-                      ],
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Date: $today',
+                      style: portalType(12, color: portalMuted),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            'Date: $today',
-                            style: portalType(12, color: portalMuted),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
+                  const SizedBox(height: 10),
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -401,9 +339,6 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
             if (state.errorMessage != null)
               Text(
                 state.errorMessage!,

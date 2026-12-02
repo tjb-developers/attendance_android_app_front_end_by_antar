@@ -9,6 +9,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../location/providers/location_provider.dart';
 import '../../attendance/providers/attendance_provider.dart';
 import '../../attendance/domain/attendance_state.dart';
+import '../../notifications/providers/notification_provider.dart';
 import '../../notifications/services/notification_service.dart';
 import '../../../shared/widgets/portal_widgets.dart';
 import '../../reports/providers/reports_provider.dart';
@@ -29,10 +30,12 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   final _scrollController = ScrollController();
+  NotificationNotifier? _notificationNotifier;
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _notificationNotifier?.stopPolling();
     _scrollController.dispose();
     super.dispose();
   }
@@ -43,6 +46,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final emp = ref.read(authProvider).employee;
       if (emp != null && emp.id.isNotEmpty) {
         ref.read(attendanceProvider.notifier).syncTodayFromBackend(emp.id);
+        ref.read(notificationProvider.notifier).loadNotifications(silent: true);
       }
     }
   }
@@ -56,6 +60,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       _refreshLocation();
       final emp = ref.read(authProvider).employee;
       if (emp != null && emp.id.isNotEmpty) {
+        _notificationNotifier = ref.read(notificationProvider.notifier);
+        _notificationNotifier?.startPolling();
         await ref.read(attendanceProvider.notifier).syncTodayFromBackend(emp.id);
         if (emp.officeId.isNotEmpty) {
           final schedule = await ref
