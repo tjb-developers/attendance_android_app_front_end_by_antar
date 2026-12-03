@@ -51,16 +51,220 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (!_form.currentState!.validate() || ref.read(authProvider).isLoading) {
       return;
     }
+    final email = _email.text.trim();
+    final password = _password.text;
     final success = await ref
         .read(authProvider.notifier)
         .signIn(
-          email: _email.text.trim(),
-          password: _password.text,
+          email: email,
+          password: password,
           rememberMe: _remember,
         );
+    if (!mounted) return;
     if (success) {
       TextInput.finishAutofillContext();
-      if (mounted) context.go('/home');
+      context.go('/home');
+      return;
+    }
+    final auth = ref.read(authProvider);
+    if (auth.emailVerificationRequired) {
+      ref.read(authProvider.notifier).clearVerificationPrompt();
+      await _showEmailOtpDialog(
+        email: auth.verificationEmail ?? email,
+        password: password,
+      );
+    }
+  }
+
+  Future<void> _showEmailOtpDialog({
+    required String email,
+    required String password,
+  }) async {
+    final otpCtrl = TextEditingController();
+    String? dialogError;
+    String? dialogInfo;
+    bool verifying = false;
+    bool resending = false;
+
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => PopScope(
+          canPop: !verifying && !resending,
+          child: AlertDialog(
+            scrollable: true,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 16,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Back to login',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: const Icon(Icons.arrow_back_rounded, color: portalBlue),
+                  onPressed: (verifying || resending)
+                      ? null
+                      : () => Navigator.of(ctx).pop(false),
+                ),
+                const SizedBox(width: 10),
+                const Icon(Icons.mark_email_read_outlined, color: portalTeal),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Verify Email OTP',
+                    style: portalType(18, weight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Enter the OTP sent to $email to verify your account and sign in.',
+                    style: portalType(13, color: const Color(0xff5a6270)),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: otpCtrl,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    maxLength: 8,
+                    decoration: _decoration('Enter OTP', Icons.pin_outlined)
+                        .copyWith(counterText: ''),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      dialogError!,
+                      style: portalType(
+                        12.5,
+                        color: const Color(0xffc92a2a),
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (dialogInfo != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      dialogInfo!,
+                      style: portalType(
+                        12.5,
+                        color: portalTeal,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: (verifying || resending)
+                    ? null
+                    : () => Navigator.of(ctx).pop(false),
+                child: const Text('Back to Login'),
+              ),
+              TextButton(
+                onPressed: (verifying || resending)
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          resending = true;
+                          dialogError = null;
+                          dialogInfo = null;
+                        });
+                        final err = await ref
+                            .read(authProvider.notifier)
+                            .resendVerificationOtp(
+                              email: email,
+                              password: password,
+                              rememberMe: _remember,
+                            );
+                        if (!ctx.mounted) return;
+                        setDialogState(() {
+                          resending = false;
+                          if (err != null) {
+                            dialogError = err;
+                          } else {
+                            dialogInfo = 'A new OTP has been sent to $email.';
+                          }
+                        });
+                      },
+                child: Text(resending ? 'Sending...' : 'Resend OTP'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: portalBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: (verifying || resending)
+                    ? null
+                    : () async {
+                        final otp = otpCtrl.text.trim();
+                        if (otp.isEmpty) {
+                          setDialogState(() {
+                            dialogError =
+                                'Please enter the OTP sent to your email.';
+                            dialogInfo = null;
+                          });
+                          return;
+                        }
+                        setDialogState(() {
+                          verifying = true;
+                          dialogError = null;
+                          dialogInfo = null;
+                        });
+                        final err = await ref
+                            .read(authProvider.notifier)
+                            .verifyEmailAndSignIn(
+                              email: email,
+                              password: password,
+                              otp: otp,
+                              rememberMe: _remember,
+                            );
+                        if (!ctx.mounted) return;
+                        if (err == null) {
+                          Navigator.of(ctx).pop(true);
+                        } else {
+                          setDialogState(() {
+                            verifying = false;
+                            dialogError = err;
+                          });
+                        }
+                      },
+                child: verifying
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Verify & Sign In'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    otpCtrl.dispose();
+
+    if (verified == true && mounted) {
+      TextInput.finishAutofillContext();
+      context.go('/home');
     }
   }
 

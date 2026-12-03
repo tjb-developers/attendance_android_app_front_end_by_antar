@@ -10,6 +10,8 @@ class NotificationService {
   factory NotificationService() => _instance;
   NotificationService._internal();
 
+  static int _nextNotificationId = 1;
+
   static const AndroidNotificationChannel _defaultChannel =
       AndroidNotificationChannel(
         'attendance_system_channel',
@@ -40,7 +42,7 @@ class NotificationService {
   List<AppNotification> get notifications =>
       List.unmodifiable(_inMemoryNotifications);
 
-  Future<void> initialize() async {
+  Future<void> initialize({bool requestPermission = true}) async {
     if (_isInitialized) return;
     try {
       const androidSettings = AndroidInitializationSettings(
@@ -77,7 +79,9 @@ class NotificationService {
             AndroidFlutterLocalNotificationsPlugin
           >();
       await androidPlugin?.createNotificationChannel(_defaultChannel);
-      await androidPlugin?.requestNotificationsPermission();
+      if (requestPermission) {
+        await androidPlugin?.requestNotificationsPermission();
+      }
 
       _isInitialized = true;
       debugPrint('[NotificationService] Local notifications initialized.');
@@ -174,13 +178,13 @@ class NotificationService {
       const notificationDetails = NotificationDetails(android: androidDetails);
 
       await _localNotifications.show(
-        id: DateTime.now().millisecond,
+        id: _nextNotificationId++,
         title: title,
         body: message,
         notificationDetails: notificationDetails,
         payload: jsonEncode({
           'type': notificationType,
-          if (metadata != null) ...metadata,
+          ...?metadata,
         }),
       );
     } catch (e) {

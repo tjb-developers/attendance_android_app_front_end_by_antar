@@ -1,6 +1,7 @@
 import '../../home/presentation/duty_header.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -217,9 +218,17 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   controller: _mobileController,
                   keyboardType: TextInputType.phone,
                   prefixIcon: Icons.phone_outlined,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
                   validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
+                    final trimmed = val?.trim() ?? '';
+                    if (trimmed.isEmpty) {
                       return 'Mobile number cannot be empty.';
+                    }
+                    if (!RegExp(r'^\d{10}$').hasMatch(trimmed)) {
+                      return 'Enter a valid 10-digit mobile number.';
                     }
                     return null;
                   },
@@ -276,12 +285,18 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                 ),
                 const SizedBox(height: 16),
                 AppTextField(
-                  label: 'Residential Address (Optional)',
+                  label: 'Residential Address *',
                   controller: _addressController,
                   minLines: 3,
                   maxLines: 6,
                   keyboardType: TextInputType.multiline,
                   prefixIcon: Icons.home_outlined,
+                  validator: (val) {
+                    if (val == null || val.trim().isEmpty) {
+                      return 'Residential address cannot be empty.';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 32),
 

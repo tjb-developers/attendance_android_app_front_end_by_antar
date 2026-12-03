@@ -9,7 +9,6 @@ import '../../auth/providers/auth_provider.dart';
 import '../../location/providers/location_provider.dart';
 import '../../attendance/providers/attendance_provider.dart';
 import '../../attendance/domain/attendance_state.dart';
-import '../../notifications/providers/notification_provider.dart';
 import '../../notifications/services/notification_service.dart';
 import '../../../shared/widgets/portal_widgets.dart';
 import '../../reports/providers/reports_provider.dart';
@@ -30,12 +29,10 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   final _scrollController = ScrollController();
-  NotificationNotifier? _notificationNotifier;
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _notificationNotifier?.stopPolling();
     _scrollController.dispose();
     super.dispose();
   }
@@ -46,7 +43,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final emp = ref.read(authProvider).employee;
       if (emp != null && emp.id.isNotEmpty) {
         ref.read(attendanceProvider.notifier).syncTodayFromBackend(emp.id);
-        ref.read(notificationProvider.notifier).loadNotifications(silent: true);
       }
     }
   }
@@ -60,8 +56,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       _refreshLocation();
       final emp = ref.read(authProvider).employee;
       if (emp != null && emp.id.isNotEmpty) {
-        _notificationNotifier = ref.read(notificationProvider.notifier);
-        _notificationNotifier?.startPolling();
         await ref.read(attendanceProvider.notifier).syncTodayFromBackend(emp.id);
         if (emp.officeId.isNotEmpty) {
           final schedule = await ref
@@ -377,19 +371,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    // Auto-detect location changes to automatically trigger break when outside, or end break / official duty upon returning
+    // Auto-detect location changes to automatically trigger break when outside.
+    // Break and field work are ended manually by the employee.
     ref.listen<LocationState>(locationProvider, (prev, next) {
       final attendance = ref.read(attendanceProvider);
       if (attendance.isLoading ||
           !attendance.isCheckedIn ||
           attendance.isCheckedOut)
         return;
-
-      final office = employee.assignedOffice;
-      final officeLat = office?.latitude ?? AppConstants.fallbackOfficeLat;
-      final officeLng = office?.longitude ?? AppConstants.fallbackOfficeLng;
-      final radius =
-          office?.radiusMeters ?? AppConstants.defaultOfficeRadiusMeters;
 
       if (!next.isInsideOffice) {
         // Outside office premises
@@ -406,46 +395,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 'Outside office premises detected (~${next.distanceMeters.round()} m). Automatic break started.',
               ),
               backgroundColor: AppColors.orangeBreak,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      } else {
-        // Inside office premises
-        if (attendance.isOnBreak) {
-          ref
-              .read(attendanceProvider.notifier)
-              .endTeaBreak(
-                employeeId: employee.id,
-                officeLat: officeLat,
-                officeLng: officeLng,
-                radiusMeters: radius,
-                isAutomatic: true,
-              );
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Auto-detected back in office! Break ended and working timer resumed.',
-              ),
-              backgroundColor: AppColors.greenWorking,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        } else if (attendance.isOnOfficialWork) {
-          ref
-              .read(attendanceProvider.notifier)
-              .endOfficeWork(
-                employeeId: employee.id,
-                officeLat: officeLat,
-                officeLng: officeLng,
-                radiusMeters: radius,
-              );
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Back at the office. Field work ended and the working timer resumed.',
-              ),
-              backgroundColor: AppColors.royalBlue,
               behavior: SnackBarBehavior.floating,
             ),
           );

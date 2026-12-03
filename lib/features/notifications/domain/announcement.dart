@@ -52,16 +52,18 @@ class Announcement {
         ? Uri.tryParse(url)?.path.split('/').lastOrNull
         : null;
     return Announcement(
-      id: json['id'].toString(),
+      id: (json['id'] ?? '').toString(),
       type: (json['type'] ?? 'announcement').toString(),
-      message: json['message'] as String,
-      title: json['title'] as String? ?? '',
+      message: (json['message'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
       sender:
           (json['sender_name'] ??
                   metadata['authority'] ??
                   'Office administrator')
               .toString(),
-      sentAt: DateTime.parse(json['created_at'] as String),
+      sentAt:
+          DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+          DateTime.now(),
       pdfUrl: hasPdf ? url : null,
       filename: hasPdf
           ? (explicitName ??

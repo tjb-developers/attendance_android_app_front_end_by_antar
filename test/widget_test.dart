@@ -370,6 +370,8 @@ void main() {
       expect(find.text('View'), findsNothing);
       expect(container.read(leaveBalancesProvider).first.available, isNull);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      container.dispose();
     },
   );
 }

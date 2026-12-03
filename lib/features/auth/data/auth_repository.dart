@@ -9,8 +9,34 @@ import '../../../core/network/api_client.dart';
 import '../../../shared/models/employee.dart';
 import '../../../shared/models/office.dart';
 
+class EmailVerificationRequiredException implements Exception {
+  final String message;
+  final String email;
+
+  EmailVerificationRequiredException(this.message, {required this.email});
+
+  @override
+  String toString() => message;
+}
+
 class AuthRepository {
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+
+  bool _isEmailVerificationError(String message, dynamic response) {
+    final lower = message.toLowerCase();
+    if (lower.contains('email verification required') ||
+        lower.contains('verify your email')) {
+      return true;
+    }
+    if (response is Map) {
+      if (response['requires_verification'] == true ||
+          response['email_verification_required'] == true ||
+          response['otp_required'] == true) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   Employee _parseAndValidateEmployee(Map<String, dynamic> userData) {
     Office? office;
@@ -69,21 +95,89 @@ class AuthRepository {
       );
     }
 
-    final response = await ApiClient().post(
-      '/auth/login',
-      body: {'email': email.trim(), 'password': password},
-    );
+    final trimmedEmail = email.trim();
+    dynamic response;
+    try {
+      response = await ApiClient().post(
+        '/auth/login',
+        body: {'email': trimmedEmail, 'password': password},
+      );
+    } on ApiException catch (e) {
+      if (_isEmailVerificationError(e.message, e.response)) {
+        throw EmailVerificationRequiredException(
+          e.message,
+          email: trimmedEmail,
+        );
+      }
+      rethrow;
+    }
 
     if (response is! Map) {
       throw ApiException('Invalid server response', statusCode: 500);
     }
     if (response['success'] == false) {
+      final msg =
+          (response['message'] ?? response['error'] ?? 'Login failed').toString();
+      if (_isEmailVerificationError(msg, response)) {
+        throw EmailVerificationRequiredException(msg, email: trimmedEmail);
+      }
+      throw ApiException(msg, statusCode: 400, response: response);
+    }
+
+    return _completeLoginFromResponse(
+      response,
+      email: trimmedEmail,
+      password: password,
+      rememberMe: rememberMe,
+    );
+  }
+
+  /// Verify login/email OTP via POST /api/v1/auth/verify-otp and complete sign-in
+  Future<Employee> verifyEmailOtp({
+    required String email,
+    required String password,
+    required String otp,
+    required bool rememberMe,
+  }) async {
+    if (!ApiConfig.isConfigured) {
       throw ApiException(
-        (response['message'] ?? response['error'] ?? 'Login failed').toString(),
+        'Backend API URL (API_BASE_URL) is not configured.',
         statusCode: 400,
       );
     }
 
+    final trimmedEmail = email.trim();
+    final result = await ApiClient().post(
+      '/auth/verify-otp',
+      body: {'email': trimmedEmail, 'otp': otp.trim()},
+    );
+
+    if (result is Map &&
+        (result['token'] ?? result['accessToken'] ?? result['jwt']) != null &&
+        (result['user'] ?? result['data'] ?? result['employee']) is Map<String, dynamic>) {
+      return _completeLoginFromResponse(
+        result,
+        email: trimmedEmail,
+        password: password,
+        rememberMe: rememberMe,
+      );
+    }
+
+    // If /auth/verify-otp only marks the email verified without returning a session token,
+    // immediately sign in to obtain the JWT and employee profile.
+    return signIn(
+      email: trimmedEmail,
+      password: password,
+      rememberMe: rememberMe,
+    );
+  }
+
+  Future<Employee> _completeLoginFromResponse(
+    Map response, {
+    required String email,
+    required String password,
+    required bool rememberMe,
+  }) async {
     final token = (response['token'] ?? response['accessToken'] ?? response['jwt'])
         ?.toString();
     if (token == null || token.isEmpty) {
@@ -112,7 +206,7 @@ class AuthRepository {
       );
       await _secureStorage.write(
         key: AppConstants.keySavedEmail,
-        value: email.trim(),
+        value: email,
       );
       await _secureStorage.write(
         key: AppConstants.keySavedPassword,
@@ -143,7 +237,7 @@ class AuthRepository {
     await ApiClient().put('/auth/profile', body: fields);
   }
 
-  /// Sends password reset email
+  /// Sends password reset OTP email
   Future<void> sendPasswordResetEmail(String email) async {
     if (!ApiConfig.isConfigured) {
       throw ApiException(
@@ -154,6 +248,52 @@ class AuthRepository {
     await ApiClient().post(
       '/auth/forgot-password',
       body: {'email': email.trim()},
+    );
+  }
+
+  /// Verifies the password reset OTP and returns optional reset_token
+  Future<String?> verifyPasswordResetOtp({
+    required String email,
+    required String otp,
+  }) async {
+    if (!ApiConfig.isConfigured) {
+      throw ApiException(
+        'Backend API URL (API_BASE_URL) is not configured.',
+        statusCode: 400,
+      );
+    }
+    final result = await ApiClient().post(
+      '/auth/forgot-password/verify-otp',
+      body: {'email': email.trim(), 'otp': otp.trim()},
+    );
+    if (result is Map) {
+      return result['reset_token']?.toString();
+    }
+    return null;
+  }
+
+  /// Resets the password after OTP verification
+  Future<void> resetPasswordWithOtp({
+    required String email,
+    required String newPassword,
+    String? otp,
+    String? resetToken,
+  }) async {
+    if (!ApiConfig.isConfigured) {
+      throw ApiException(
+        'Backend API URL (API_BASE_URL) is not configured.',
+        statusCode: 400,
+      );
+    }
+    await ApiClient().post(
+      '/auth/reset-password',
+      body: {
+        'email': email.trim(),
+        'new_password': newPassword,
+        if (resetToken != null && resetToken.isNotEmpty)
+          'reset_token': resetToken,
+        if (otp != null && otp.trim().isNotEmpty) 'otp': otp.trim(),
+      },
     );
   }
 

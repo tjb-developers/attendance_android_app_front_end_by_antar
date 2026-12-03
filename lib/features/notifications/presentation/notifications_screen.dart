@@ -24,7 +24,11 @@ class _AnnouncementsState extends ConsumerState<NotificationsScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(notificationProvider.notifier).loadNotifications();
+      if (mounted) {
+        ref
+            .read(notificationProvider.notifier)
+            .loadNotifications(notifyTray: false);
+      }
     });
   }
 
@@ -36,8 +40,11 @@ class _AnnouncementsState extends ConsumerState<NotificationsScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed)
-      ref.read(notificationProvider.notifier).loadNotifications();
+    if (state == AppLifecycleState.resumed) {
+      ref
+          .read(notificationProvider.notifier)
+          .loadNotifications(silent: true, notifyTray: false);
+    }
   }
 
   @override

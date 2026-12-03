@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_typography.dart';
 
@@ -17,6 +18,8 @@ class AppTextField extends StatefulWidget {
   final VoidCallback? onTap;
   final void Function(String)? onChanged;
   final String? initialValue;
+  final List<TextInputFormatter>? inputFormatters;
+  final int? maxLength;
 
   const AppTextField({
     super.key,
@@ -34,6 +37,8 @@ class AppTextField extends StatefulWidget {
     this.onTap,
     this.onChanged,
     this.initialValue,
+    this.inputFormatters,
+    this.maxLength,
   });
 
   @override
@@ -72,6 +77,8 @@ class _AppTextFieldState extends State<AppTextField> {
           readOnly: widget.readOnly,
           onTap: widget.onTap,
           onChanged: widget.onChanged,
+          inputFormatters: widget.inputFormatters,
+          maxLength: widget.maxLength,
           style: AppTypography.bodyLarge.copyWith(color: AppColors.textDark, height: isMultiLine ? 1.35 : 1.15),
           decoration: InputDecoration(
             hintText: widget.hint,
