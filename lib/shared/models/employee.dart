@@ -13,6 +13,10 @@ class Employee {
   final String? profilePhotoUrl;
   final DateTime? dateOfBirth;
   final String? residentialAddress;
+  final String? locality;
+  final String? city;
+  final String? stateName;
+  final String? pinCode;
   final String role;
   final String status;
 
@@ -28,6 +32,10 @@ class Employee {
     this.profilePhotoUrl,
     this.dateOfBirth,
     this.residentialAddress,
+    this.locality,
+    this.city,
+    this.stateName,
+    this.pinCode,
     this.role = 'employee',
     this.status = 'active',
   });
@@ -93,6 +101,10 @@ class Employee {
       residentialAddress:
           (json['residential_address'] ?? json['address'] ?? fallbackAddress)
               ?.toString(),
+      locality: json['emp_locality']?.toString(),
+      city: json['emp_city']?.toString(),
+      stateName: json['emp_state']?.toString(),
+      pinCode: json['emp_pin']?.toString(),
       role: (json['role'] ?? '').toString(),
       status: (json['status'] ?? '').toString(),
     );
@@ -105,6 +117,10 @@ class Employee {
     String? profilePhotoUrl,
     DateTime? dateOfBirth,
     String? residentialAddress,
+    String? locality,
+    String? city,
+    String? stateName,
+    String? pinCode,
   }) {
     return Employee(
       id: id,
@@ -118,6 +134,10 @@ class Employee {
       profilePhotoUrl: profilePhotoUrl ?? this.profilePhotoUrl,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
       residentialAddress: residentialAddress ?? this.residentialAddress,
+      locality: locality ?? this.locality,
+      city: city ?? this.city,
+      stateName: stateName ?? this.stateName,
+      pinCode: pinCode ?? this.pinCode,
       role: role, // Non-editable by employee
       status: status,
     );
@@ -135,6 +155,10 @@ class Employee {
       'profile_photo_url': profilePhotoUrl,
       'date_of_birth': dateOfBirth?.toIso8601String(),
       'residential_address': residentialAddress,
+      'emp_locality': locality,
+      'emp_city': city,
+      'emp_state': stateName,
+      'emp_pin': pinCode,
       'role': role,
       'status': status,
     };

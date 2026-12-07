@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/api_client.dart';
 import '../../../shared/models/employee.dart';
 import '../../notifications/services/notification_background_sync.dart';
 import '../data/auth_repository.dart';
@@ -56,7 +57,23 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final AuthRepository _repository;
 
   AuthNotifier(this._repository) : super(const AuthState()) {
+    ApiClient().configureAuthHandlers(
+      onUnauthorizedRefresh: _repository.refreshSessionFromSavedCredentials,
+      onSessionExpired: handleSessionExpired,
+    );
     checkInitialSession();
+  }
+
+  Future<void> handleSessionExpired() async {
+    await NotificationBackgroundSync.cancel();
+    await ApiClient().clearAuthToken();
+    if (!mounted) return;
+    if (state.employee != null) {
+      state = const AuthState(
+        isInitialized: true,
+        errorMessage: 'Session expired. Please sign in again.',
+      );
+    }
   }
 
   Future<void> checkInitialSession() async {
@@ -246,6 +263,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String? mobileNumber,
     DateTime? dateOfBirth,
     String? address,
+    String? locality,
+    String? city,
+    String? stateName,
+    String? pinCode,
     String? photoUrl,
   }) async {
     if (state.employee == null) return;
@@ -254,11 +275,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
       mobileNumber: mobileNumber,
       dateOfBirth: dateOfBirth,
       residentialAddress: address,
+      locality: locality,
+      city: city,
+      stateName: stateName,
+      pinCode: pinCode,
       profilePhotoUrl: photoUrl,
     );
-    await _repository.saveProfile(updated);
-    if (mounted && state.employee?.id == updated.id)
-      state = state.copyWith(employee: updated);
+    final saved = await _repository.saveProfile(updated);
+    if (mounted && state.employee?.id == saved.id) {
+      state = state.copyWith(employee: saved);
+    }
   }
 
   void clearError() {

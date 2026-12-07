@@ -221,20 +221,49 @@ class AuthRepository {
     return employee;
   }
 
-  Future<void> saveProfile(Employee employee) async {
+  Future<Employee> saveProfile(Employee employee) async {
     if (!ApiConfig.isConfigured) {
       throw ApiException(
         'Backend API URL (API_BASE_URL) is not configured.',
         statusCode: 400,
       );
     }
-    final fields = {
+    final dobStr = employee.dateOfBirth?.toIso8601String().split('T').first;
+    final fields = <String, dynamic>{
+      'full_name': employee.fullName,
       'emp_name': employee.fullName,
+      'mobile_number': employee.mobileNumber,
       'emp_phone': employee.mobileNumber,
-      'date_of_birth': employee.dateOfBirth?.toIso8601String().split('T').first,
-      'residential_address': employee.residentialAddress,
+      if (dobStr != null) ...{
+        'date_of_birth': dobStr,
+        'emp_DOB': dobStr,
+      },
+      if ((employee.locality ?? '').trim().isNotEmpty)
+        'emp_locality': employee.locality!.trim(),
+      if ((employee.city ?? '').trim().isNotEmpty)
+        'emp_city': employee.city!.trim(),
+      if ((employee.stateName ?? '').trim().isNotEmpty)
+        'emp_state': employee.stateName!.trim(),
+      if ((employee.pinCode ?? '').trim().isNotEmpty)
+        'emp_pin':
+            int.tryParse(employee.pinCode!.trim()) ?? employee.pinCode!.trim(),
     };
-    await ApiClient().put('/auth/profile', body: fields);
+    final result = await ApiClient().put(
+      '/employees/${employee.id}',
+      body: fields,
+    );
+    if (result is Map) {
+      final userData = result['employee'] ?? result['user'] ?? result['data'];
+      if (userData is Map<String, dynamic>) {
+        await _cacheUser(userData);
+        return _parseAndValidateEmployee(userData);
+      }
+    }
+    try {
+      final refreshed = await getCurrentEmployee();
+      if (refreshed != null) return refreshed;
+    } catch (_) {}
+    return employee;
   }
 
   /// Sends password reset OTP email
@@ -357,6 +386,39 @@ class AuthRepository {
     } catch (e) {
       debugPrint('[AuthRepository] Session restore network fallback: $e');
       return _readCachedUser();
+    }
+  }
+
+  /// Silently re-authenticate using remembered credentials when the 1-hour JWT expires.
+  Future<bool> refreshSessionFromSavedCredentials() async {
+    if (!ApiConfig.isConfigured) return false;
+    try {
+      final remember = await _secureStorage
+          .read(key: AppConstants.keyRememberMe)
+          .timeout(const Duration(seconds: 3));
+      if (remember != 'true') return false;
+      final savedEmail = await _secureStorage
+          .read(key: AppConstants.keySavedEmail)
+          .timeout(const Duration(seconds: 3));
+      final savedPassword = await _secureStorage
+          .read(key: AppConstants.keySavedPassword)
+          .timeout(const Duration(seconds: 3));
+      if (savedEmail == null ||
+          savedEmail.isEmpty ||
+          savedPassword == null ||
+          savedPassword.isEmpty) {
+        return false;
+      }
+      await signIn(
+        email: savedEmail,
+        password: savedPassword,
+        rememberMe: true,
+      );
+      debugPrint('[AuthRepository] Silently refreshed expired JWT session.');
+      return true;
+    } catch (e) {
+      debugPrint('[AuthRepository] Silent JWT refresh failed: $e');
+      return false;
     }
   }
 

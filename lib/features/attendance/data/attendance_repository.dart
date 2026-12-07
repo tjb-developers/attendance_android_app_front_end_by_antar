@@ -21,6 +21,7 @@ class AttendanceRepository {
   final List<AttendanceEvent> _events = [];
   final List<OfficialDutyRequest> _dutyRequests = [];
   final List<LeaveRequest> _leaveRequests = [];
+  final List<LeaveBalance> _leaveBalances = [];
   final Map<String, CalendarDay> _calendarDaysByDate = {};
   CalendarSummary? _latestMonthSummary;
   String? _latestSummaryMonthKey;
@@ -33,6 +34,15 @@ class AttendanceRepository {
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   CalendarDay? getCalendarDay(DateTime date) => _calendarDaysByDate[_ymd(date)];
+  bool isHolidayDate(DateTime date) {
+    final day = getCalendarDay(date);
+    if (day == null) return false;
+    return day.dayType.toLowerCase() == 'holiday' ||
+        day.status.toLowerCase() == 'holiday';
+  }
+
+  List<LeaveBalance> getLeaveEntitlements() =>
+      List.unmodifiable(_leaveBalances);
   CalendarSummary? summaryForMonth(int year, int month) =>
       _latestSummaryMonthKey == '$year-$month' ? _latestMonthSummary : null;
   OfficeBreakSchedule? get breakSchedule => _breakSchedule;
@@ -83,12 +93,16 @@ class AttendanceRepository {
             .map(LeaveBalance.fromJson)
             .toList();
         final byCode = {for (final b in parsed) b.code: b};
-        return [
+        final normalized = [
           byCode['CL'] ?? const LeaveBalance('CL', 'Casual Leave', null, null),
           byCode['PL'] ??
               const LeaveBalance('PL', 'Privilege Leave', null, null),
           byCode['EL'] ?? const LeaveBalance('EL', 'Earned Leave', null, null),
         ];
+        _leaveBalances
+          ..clear()
+          ..addAll(normalized);
+        return normalized;
       }
     } catch (e) {
       debugPrint('[AttendanceRepository] leave-entitlements notice: $e');
@@ -220,7 +234,20 @@ class AttendanceRepository {
                 : SessionActiveStatus.working,
             officeWorkingMinutes: day.totalWorkDuration,
             actualBreakMinutes: day.breakDuration,
-            approvedOfficialWorkMinutes: day.officeVisitDuration,
+            approvedOfficialWorkMinutes: day.approvedOfficialWorkMinutes > 0
+                ? day.approvedOfficialWorkMinutes
+                : (day.officeVisitReviewStatus?.toLowerCase() == 'approved'
+                    ? day.officeVisitDuration
+                    : 0),
+            pendingOfficialWorkMinutes: day.pendingOfficialWorkMinutes > 0
+                ? day.pendingOfficialWorkMinutes
+                : ((day.officeVisitStartAt != null &&
+                        day.officeVisitEndAt != null &&
+                        (day.officeVisitReviewStatus == null ||
+                            day.officeVisitReviewStatus!.toLowerCase() ==
+                                'pending'))
+                    ? day.officeVisitDuration
+                    : 0),
             confirmedWorkingMinutes: day.regularWorkDuration,
             checkInLatitude: 0.0,
             checkInLongitude: 0.0,
@@ -999,26 +1026,65 @@ class AttendanceRepository {
       throw Exception('Reason for leave is mandatory.');
     }
 
-    // Check for overlap
-    for (final req in _leaveRequests) {
-      if (req.status != ApprovalStatus.rejected &&
-          req.status != ApprovalStatus.cancelled) {
-        if (!(endDate.isBefore(req.startDate) ||
-            startDate.isAfter(req.endDate))) {
-          throw Exception(
-            'A leave request already exists or is pending for overlapping dates.',
-          );
-        }
-      }
-    }
-
     final code = switch (leaveType.toUpperCase()) {
       'CL' || 'CASUAL LEAVE' => 'CL',
       'PL' || 'PRIVILEGE LEAVE' => 'PL',
       'EL' || 'EARNED LEAVE' => 'EL',
       _ => leaveType,
     };
-    final totalDays = noOfLeave ?? (endDate.difference(startDate).inDays + 1);
+    final totalDays = noOfLeave ??
+        ((selectedDates != null && selectedDates.isNotEmpty)
+            ? selectedDates.length
+            : (endDate.difference(startDate).inDays + 1));
+
+    // Check remaining balance before checking date overlap
+    final balance = _leaveBalances
+        .where((b) => b.code == code)
+        .cast<LeaveBalance?>()
+        .firstOrNull;
+    if (balance != null && balance.available != null) {
+      final pendingDays = _leaveRequests
+          .where((r) => r.isPending && r.leaveTypeCode == code)
+          .fold<int>(0, (sum, r) => sum + r.totalDays);
+      final availableForApply = (balance.available! - pendingDays) < 0
+          ? 0
+          : (balance.available! - pendingDays);
+      if (totalDays > availableForApply) {
+        throw Exception(
+          'Insufficient $code leave balance (available: $availableForApply day(s)).',
+        );
+      }
+    }
+
+    // Check for overlap (per individual date when selectedDates is provided)
+    for (final req in _leaveRequests) {
+      if (req.status != ApprovalStatus.rejected &&
+          req.status != ApprovalStatus.cancelled) {
+        final overlaps = (selectedDates != null && selectedDates.isNotEmpty)
+            ? selectedDates.any(req.coversDate)
+            : (req.leaveDates.isNotEmpty
+                ? req.leaveDates.any(
+                    (d) =>
+                        !d.isBefore(
+                          DateTime(
+                            startDate.year,
+                            startDate.month,
+                            startDate.day,
+                          ),
+                        ) &&
+                        !d.isAfter(
+                          DateTime(endDate.year, endDate.month, endDate.day),
+                        ),
+                  )
+                : !(endDate.isBefore(req.startDate) ||
+                    startDate.isAfter(req.endDate)));
+        if (overlaps) {
+          throw Exception(
+            'A leave request already exists or is pending for overlapping dates.',
+          );
+        }
+      }
+    }
 
     var leaveId = 'leave-${_uuid.v4()}';
     if (ApiConfig.isConfigured) {
@@ -1049,6 +1115,8 @@ class AttendanceRepository {
       leaveType: code,
       startDate: startDate,
       endDate: endDate,
+      noOfLeave: totalDays,
+      leaveDates: selectedDates ?? const [],
       reason: reason.trim(),
       status: ApprovalStatus.pending,
       createdAt: DateTime.now(),

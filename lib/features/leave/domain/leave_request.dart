@@ -9,6 +9,7 @@ class LeaveRequest {
   final DateTime startDate;
   final DateTime endDate;
   final int? noOfLeave;
+  final List<DateTime> leaveDates;
   final String reason;
   final ApprovalStatus status;
   final String? reviewedBy;
@@ -25,6 +26,7 @@ class LeaveRequest {
     required this.startDate,
     required this.endDate,
     this.noOfLeave,
+    this.leaveDates = const [],
     required this.reason,
     this.status = ApprovalStatus.pending,
     this.reviewedBy,
@@ -39,7 +41,24 @@ class LeaveRequest {
   bool get isCancelled => status == ApprovalStatus.cancelled;
 
   int get totalDays {
-    return noOfLeave ?? (endDate.difference(startDate).inDays + 1);
+    if (noOfLeave != null) return noOfLeave!;
+    if (leaveDates.isNotEmpty) return leaveDates.length;
+    return endDate.difference(startDate).inDays + 1;
+  }
+
+  bool coversDate(DateTime day) {
+    final target = DateTime(day.year, day.month, day.day);
+    if (leaveDates.isNotEmpty) {
+      return leaveDates.any(
+        (d) =>
+            d.year == target.year &&
+            d.month == target.month &&
+            d.day == target.day,
+      );
+    }
+    final startOnly = DateTime(startDate.year, startDate.month, startDate.day);
+    final endOnly = DateTime(endDate.year, endDate.month, endDate.day);
+    return !target.isBefore(startOnly) && !target.isAfter(endOnly);
   }
 
   String get leaveTypeCode {
@@ -79,6 +98,18 @@ class LeaveRequest {
     final statusRaw =
         (json['leave_status'] ?? json['status'])?.toString().toLowerCase();
     final appliedRaw = json['leave_applied_date'] ?? json['created_at'];
+    final rawLeaveDates = json['leave_dates'];
+    final parsedLeaveDates = <DateTime>[];
+    if (rawLeaveDates is List) {
+      for (final item in rawLeaveDates) {
+        final parsed = DateTime.tryParse(item.toString());
+        if (parsed != null) {
+          parsedLeaveDates.add(
+            DateTime(parsed.year, parsed.month, parsed.day),
+          );
+        }
+      }
+    }
     return LeaveRequest(
       id: (json['id'] ?? json['leave_id'] ?? '').toString(),
       employeeId: (json['emp_id'] ?? json['employee_id'] ?? '').toString(),
@@ -88,6 +119,7 @@ class LeaveRequest {
       startDate: DateTime.tryParse(startRaw) ?? DateTime.now(),
       endDate: DateTime.tryParse(endRaw) ?? DateTime.now(),
       noOfLeave: (json['no_of_leave'] as num?)?.toInt(),
+      leaveDates: parsedLeaveDates,
       reason: (json['leave_reason'] ?? json['reason'] ?? '').toString(),
       status: ApprovalStatus.fromString(statusRaw),
       reviewedBy:
@@ -114,6 +146,10 @@ class LeaveRequest {
       'leave_start_from': startDate.toIso8601String().split('T').first,
       'leave_end_on': endDate.toIso8601String().split('T').first,
       'no_of_leave': totalDays,
+      if (leaveDates.isNotEmpty)
+        'leave_dates': leaveDates
+            .map((d) => d.toIso8601String().split('T').first)
+            .toList(),
       'leave_reason': reason,
       'status': status.toDbString(),
       'reviewed_by': reviewedBy,

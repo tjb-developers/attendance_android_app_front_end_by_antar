@@ -162,6 +162,18 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
         ..headers['Cache-Control'] = 'no-cache';
 
       final response = await client.send(request);
+      if (response.statusCode == 401) {
+        debugPrint('[NotificationStream] HTTP 401, attempting token refresh...');
+        client.close();
+        final refreshed = await ApiClient().tryRefreshToken();
+        if (refreshed && _sseActive && mounted) {
+          _reconnectSeconds = 1;
+          _scheduleReconnect();
+        } else if (!refreshed) {
+          ApiClient().notifySessionExpired();
+        }
+        return;
+      }
       if (response.statusCode != 200) {
         debugPrint(
           '[NotificationStream] HTTP ${response.statusCode}, reconnecting...',

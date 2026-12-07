@@ -94,6 +94,14 @@ class _AttendanceSystemAppState extends ConsumerState<AttendanceSystemApp>
   Widget build(BuildContext context) {
     // Keep NotificationNotifier alive at the authenticated app root across all tabs/routes.
     ref.watch(notificationProvider.select((s) => s.unreadCount));
+    ref.listen<bool>(authProvider.select((s) => s.isAuthenticated), (
+      wasAuthenticated,
+      isAuthenticated,
+    ) {
+      if (wasAuthenticated == true && !isAuthenticated) {
+        appRouter.go('/login');
+      }
+    });
     return MaterialApp.router(
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,

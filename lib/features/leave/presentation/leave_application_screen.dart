@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,9 +9,12 @@ import 'package:table_calendar/table_calendar.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../shared/widgets/portal_document.dart';
 import '../../../shared/widgets/portal_widgets.dart';
+import '../../attendance/providers/attendance_provider.dart';
 import '../../home/presentation/duty_header.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../domain/leave_request.dart';
 import '../providers/leave_provider.dart';
+import 'leave_dashboard_data.dart';
 
 class LeaveApplicationScreen extends ConsumerStatefulWidget {
   const LeaveApplicationScreen({super.key});
@@ -27,6 +32,75 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
   final Set<DateTime> _selectedDates = {};
   DateTime _focusedDay = DateUtils.dateOnly(DateTime.now());
   String? _dateError;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refreshLeaveData();
+    });
+  }
+
+  Future<void> _refreshLeaveData() async {
+    final emp = ref.read(authProvider).employee;
+    if (emp == null || emp.id.isEmpty) return;
+    final repo = ref.read(attendanceRepositoryProvider);
+    await Future.wait([
+      repo.fetchLeaveEntitlements(emp.id).then((balances) {
+        if (mounted && balances.isNotEmpty) {
+          ref.read(leaveEntitlementsStateProvider.notifier).state = balances;
+        }
+      }),
+      ref.read(leaveProvider.notifier).refreshFromBackend(emp.id),
+      _loadHolidaysForMonth(_focusedDay),
+    ]);
+  }
+
+  Future<void> _loadHolidaysForMonth(DateTime month) async {
+    final emp = ref.read(authProvider).employee;
+    if (emp == null || emp.id.isEmpty) return;
+    final from = DateTime(month.year, month.month, 1);
+    final to = DateTime(month.year, month.month + 1, 0);
+    try {
+      await ref
+          .read(attendanceRepositoryProvider)
+          .fetchCalendar(from: from, to: to, empId: emp.id);
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  int? _availableForType(
+    String code,
+    List<LeaveBalance> balances,
+    List<LeaveRequest> requests,
+  ) {
+    final balance = balances
+        .where((b) => b.code == code)
+        .cast<LeaveBalance?>()
+        .firstOrNull;
+    if (balance == null || balance.available == null) return null;
+    final pendingDays = requests
+        .where((r) => r.isPending && r.leaveTypeCode == code)
+        .fold<int>(0, (sum, r) => sum + r.totalDays);
+    return math.max(0, balance.available! - pendingDays);
+  }
+
+  bool _isDayEnabled(DateTime day, List<LeaveRequest> requests) {
+    if (day.weekday == DateTime.saturday || day.weekday == DateTime.sunday) {
+      return false;
+    }
+    final repo = ref.read(attendanceRepositoryProvider);
+    if (repo.isHolidayDate(day)) {
+      return false;
+    }
+    for (final req in requests) {
+      if ((req.isPending || req.isApproved) && req.coversDate(day)) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   @override
   void dispose() {
@@ -55,10 +129,22 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
 
   void _onDaySelected(DateTime selectedDay, DateTime focusedDay) {
     final day = DateUtils.dateOnly(selectedDay);
+    final requests = ref.read(leaveProvider).requests;
+    if (!_isDayEnabled(day, requests)) {
+      return;
+    }
+    final balances = ref.read(leaveBalancesProvider);
+    final available = _availableForType(_type, balances, requests);
+
     setState(() {
       _focusedDay = focusedDay;
       _dateError = null;
       if (!_multiple) {
+        if (available != null && available <= 0) {
+          _dateError =
+              'Insufficient $_type leave balance (available: $available day(s)).';
+          return;
+        }
         _selectedDates
           ..clear()
           ..add(day);
@@ -66,6 +152,12 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
         if (_selectedDates.contains(day)) {
           _selectedDates.remove(day);
         } else {
+          if (available != null &&
+              (available <= 0 || _selectedDates.length + 1 > available)) {
+            _dateError =
+                'Insufficient $_type leave balance (available: $available day(s)).';
+            return;
+          }
           _selectedDates.add(day);
         }
       }
@@ -75,11 +167,29 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
   void _openPreview() {
     if (ref.read(leaveProvider).isLoading) return;
     final valid = _form.currentState!.validate();
-    setState(
-      () => _dateError = _selectedDates.isEmpty
-          ? 'Select at least one leave date on the calendar.'
-          : null,
-    );
+    final requests = ref.read(leaveProvider).requests;
+    final balances = ref.read(leaveBalancesProvider);
+    final available = _availableForType(_type, balances, requests);
+
+    String? error;
+    if (_selectedDates.isEmpty) {
+      error = 'Select at least one leave date on the calendar.';
+    } else if (available != null && _selectedDates.length > available) {
+      error =
+          'Insufficient $_type leave balance (available: $available day(s)).';
+    } else {
+      final hasOverlap = requests.any(
+        (req) =>
+            (req.isPending || req.isApproved) &&
+            _selectedDates.any(req.coversDate),
+      );
+      if (hasOverlap) {
+        error =
+            'Selected date(s) overlap with an existing pending or approved leave.';
+      }
+    }
+
+    setState(() => _dateError = error);
     if (!valid || _dateError != null) return;
     setState(() => _previewMode = true);
   }
@@ -425,7 +535,64 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
                       ),
                     ],
                     onChanged: (type) {
-                      if (type != null) setState(() => _type = type);
+                      if (type != null) {
+                        setState(() {
+                          _type = type;
+                          _dateError = null;
+                        });
+                      }
+                    },
+                  ),
+                  Builder(
+                    builder: (context) {
+                      final balances = ref.watch(leaveBalancesProvider);
+                      final available = _availableForType(
+                        _type,
+                        balances,
+                        state.requests,
+                      );
+                      if (available == null) return const SizedBox.shrink();
+                      final hasBalance = available > 0;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: hasBalance
+                                ? const Color(0xffecfdf5)
+                                : const Color(0xfffff1f2),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: hasBalance
+                                  ? const Color(0xffa7f3d0)
+                                  : const Color(0xfffecdd3),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                hasBalance
+                                    ? Icons.check_circle_outline_rounded
+                                    : Icons.warning_amber_rounded,
+                                size: 17,
+                                color: hasBalance ? portalTeal : portalRose,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Available Balance ($_type): $available ${available == 1 ? 'day' : 'days'}',
+                                style: portalType(
+                                  12.5,
+                                  color: hasBalance ? portalNavy : portalRose,
+                                  weight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
                     },
                   ),
                 ],
@@ -508,14 +675,27 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
                         : _focusedDay,
                     selectedDayPredicate: (day) =>
                         _selectedDates.contains(DateUtils.dateOnly(day)),
+                    enabledDayPredicate: (day) =>
+                        _isDayEnabled(day, state.requests),
                     onDaySelected: _onDaySelected,
-                    onPageChanged: (focused) => _focusedDay = focused,
+                    onPageChanged: (focused) {
+                      _focusedDay = focused;
+                      _loadHolidaysForMonth(focused);
+                    },
                     headerStyle: HeaderStyle(
                       formatButtonVisible: false,
                       titleCentered: true,
                       titleTextStyle: portalType(14, weight: FontWeight.w700),
                     ),
                     calendarStyle: CalendarStyle(
+                      disabledTextStyle: portalType(
+                        13,
+                        color: const Color(0xffcbd5e1),
+                      ),
+                      weekendTextStyle: portalType(
+                        13,
+                        color: const Color(0xffcbd5e1),
+                      ),
                       selectedDecoration: const BoxDecoration(
                         color: portalTeal,
                         shape: BoxShape.circle,

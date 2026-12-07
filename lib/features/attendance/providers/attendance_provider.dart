@@ -68,9 +68,10 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
             onBreak && calDay?.breakStartAt != null
             ? DateTime.now().difference(calDay!.breakStartAt!.toLocal())
             : Duration.zero;
-        final elapsedOfficialWork =
-            onOfficialWork && calDay?.officeVisitStartAt != null
-            ? DateTime.now().difference(calDay!.officeVisitStartAt!.toLocal())
+        final visitStart =
+            calDay?.officeVisitStartAt?.toLocal() ?? activeInterval?.startTime;
+        final elapsedOfficialWork = onOfficialWork && visitStart != null
+            ? DateTime.now().difference(visitStart)
             : Duration.zero;
         final totalBreak =
             Duration(
@@ -182,9 +183,11 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
         reason: reason,
       );
 
+      final intervals = _repository.getIntervals();
       state = state.copyWith(
         currentSession: session,
-        intervals: _repository.getIntervals(),
+        activeInterval: intervals.where((i) => i.isActive).lastOrNull,
+        intervals: intervals,
         events: _repository.getEvents(),
         elapsedWorkingTime: Duration.zero,
         elapsedBreakTime: Duration.zero,
@@ -259,9 +262,11 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
       _liveTickerTimer?.cancel();
       _ref.read(geofenceManagerProvider).stopMonitoring();
 
+      final intervals = _repository.getIntervals();
       state = state.copyWith(
         currentSession: session,
-        intervals: _repository.getIntervals(),
+        activeInterval: intervals.where((i) => i.isActive).lastOrNull,
+        intervals: intervals,
         events: _repository.getEvents(),
         isLoading: false,
         successMessage: 'Checked Out Successfully!',
@@ -298,9 +303,11 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
       _ref.read(geofenceManagerProvider).markOutside();
       final session = _repository.getTodaySession();
 
+      final intervals = _repository.getIntervals();
       state = state.copyWith(
         currentSession: session,
-        intervals: _repository.getIntervals(),
+        activeInterval: intervals.where((i) => i.isActive).lastOrNull,
+        intervals: intervals,
         events: _repository.getEvents(),
         elapsedBreakTime: Duration.zero,
       );
@@ -336,9 +343,11 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
 
       final session = _repository.getTodaySession();
 
+      final intervals = _repository.getIntervals();
       state = state.copyWith(
         currentSession: session,
-        intervals: _repository.getIntervals(),
+        activeInterval: intervals.where((i) => i.isActive).lastOrNull,
+        intervals: intervals,
         events: _repository.getEvents(),
         elapsedBreakTime: Duration.zero,
       );
@@ -372,11 +381,13 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
 
       _ref.read(geofenceManagerProvider).markOutside();
       final session = _repository.getTodaySession();
+      final intervals = _repository.getIntervals();
 
       state = state.copyWith(
         isLoading: false,
         currentSession: session,
-        intervals: _repository.getIntervals(),
+        activeInterval: intervals.where((i) => i.isActive).lastOrNull,
+        intervals: intervals,
         events: _repository.getEvents(),
         elapsedOfficialWorkTime: Duration.zero,
       );
@@ -412,11 +423,13 @@ class AttendanceNotifier extends StateNotifier<AttendanceState> {
       );
 
       final session = _repository.getTodaySession();
+      final intervals = _repository.getIntervals();
 
       state = state.copyWith(
         isLoading: false,
         currentSession: session,
-        intervals: _repository.getIntervals(),
+        activeInterval: intervals.where((i) => i.isActive).lastOrNull,
+        intervals: intervals,
         events: _repository.getEvents(),
         elapsedOfficialWorkTime: Duration.zero,
       );

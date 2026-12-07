@@ -13,10 +13,10 @@ import '../constants/app_constants.dart';
 /// Values can be supplied at build/run time using --dart-define or from .env
 class ApiConfig {
   /// Base URL of the backend REST API
-  /// e.g. http://192.168.0.131:8000/api/v1
+  /// e.g. http://192.168.0.130:8000/api/v1
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://192.168.0.131:8000/api/v1',
+    defaultValue: 'http://192.168.0.130:8000/api/v1',
   );
 
   /// Request timeout in milliseconds (default: 30 seconds)
@@ -49,6 +49,59 @@ class ApiClient {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   final http.Client _httpClient = http.Client();
   String? _cachedToken;
+  Future<bool> Function()? _onUnauthorizedRefresh;
+  VoidCallback? _onSessionExpired;
+  Future<bool>? _refreshFuture;
+
+  void configureAuthHandlers({
+    Future<bool> Function()? onUnauthorizedRefresh,
+    VoidCallback? onSessionExpired,
+  }) {
+    _onUnauthorizedRefresh = onUnauthorizedRefresh;
+    _onSessionExpired = onSessionExpired;
+  }
+
+  Future<bool> tryRefreshToken() async {
+    if (_onUnauthorizedRefresh == null) return false;
+    if (_refreshFuture != null) return _refreshFuture!;
+    _refreshFuture = _onUnauthorizedRefresh!.call().whenComplete(() {
+      _refreshFuture = null;
+    });
+    return _refreshFuture!;
+  }
+
+  void notifySessionExpired() => _onSessionExpired?.call();
+
+  bool _isPublicAuthPath(String path) {
+    final lower = path.toLowerCase();
+    return lower.startsWith('/auth/login') ||
+        lower.startsWith('/auth/forgot-password') ||
+        lower.startsWith('/auth/verify-otp') ||
+        lower.startsWith('/auth/reset-password');
+  }
+
+  Future<http.Response> _sendWithAuthRetry(
+    String path,
+    Future<http.Response> Function(Map<String, String> headers) send,
+  ) async {
+    final initialToken = await getAuthToken();
+    final headers = await _getHeaders();
+    var response = await send(headers);
+    if (response.statusCode == 401 &&
+        !_isPublicAuthPath(path) &&
+        initialToken != null &&
+        initialToken.isNotEmpty) {
+      final refreshed = await tryRefreshToken();
+      if (refreshed) {
+        final retryHeaders = await _getHeaders();
+        response = await send(retryHeaders);
+      }
+      if (response.statusCode == 401) {
+        _onSessionExpired?.call();
+      }
+    }
+    return response;
+  }
 
   /// Retrieve stored JWT / Bearer token
   Future<String?> getAuthToken() async {
@@ -144,10 +197,12 @@ class ApiClient {
     if (!ApiConfig.isConfigured) return null;
     try {
       final uri = _buildUri(path, queryParameters);
-      final headers = await _getHeaders();
-      final response = await _httpClient
-          .get(uri, headers: headers)
-          .timeout(Duration(milliseconds: ApiConfig.timeoutMs));
+      final response = await _sendWithAuthRetry(
+        path,
+        (headers) => _httpClient
+            .get(uri, headers: headers)
+            .timeout(Duration(milliseconds: ApiConfig.timeoutMs)),
+      );
       return _processResponse(response);
     } on TimeoutException catch (e) {
       debugPrint('[ApiClient] GET $path timeout: $e');
@@ -208,14 +263,13 @@ class ApiClient {
     if (!ApiConfig.isConfigured) return null;
     try {
       final uri = _buildUri(path);
-      final headers = await _getHeaders();
-      final response = await _httpClient
-          .post(
-            uri,
-            headers: headers,
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(Duration(milliseconds: ApiConfig.timeoutMs));
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithAuthRetry(
+        path,
+        (headers) => _httpClient
+            .post(uri, headers: headers, body: encodedBody)
+            .timeout(Duration(milliseconds: ApiConfig.timeoutMs)),
+      );
       return _processResponse(response);
     } on TimeoutException catch (e) {
       debugPrint('[ApiClient] POST $path timeout: $e');
@@ -234,15 +288,20 @@ class ApiClient {
     if (!ApiConfig.isConfigured) return null;
     try {
       final uri = _buildUri(path);
-      final headers = await _getHeaders();
-      final response = await _httpClient
-          .put(
-            uri,
-            headers: headers,
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(Duration(milliseconds: ApiConfig.timeoutMs));
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithAuthRetry(
+        path,
+        (headers) => _httpClient
+            .put(uri, headers: headers, body: encodedBody)
+            .timeout(Duration(milliseconds: ApiConfig.timeoutMs)),
+      );
       return _processResponse(response);
+    } on TimeoutException catch (e) {
+      debugPrint('[ApiClient] PUT $path timeout: $e');
+      throw ApiException(
+        'Connection timed out. Check that your phone is on the same Wi-Fi as the server.',
+        statusCode: 408,
+      );
     } catch (e) {
       debugPrint('[ApiClient] PUT $path error: $e');
       rethrow;
@@ -254,14 +313,13 @@ class ApiClient {
     if (!ApiConfig.isConfigured) return null;
     try {
       final uri = _buildUri(path);
-      final headers = await _getHeaders();
-      final response = await _httpClient
-          .patch(
-            uri,
-            headers: headers,
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(Duration(milliseconds: ApiConfig.timeoutMs));
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithAuthRetry(
+        path,
+        (headers) => _httpClient
+            .patch(uri, headers: headers, body: encodedBody)
+            .timeout(Duration(milliseconds: ApiConfig.timeoutMs)),
+      );
       return _processResponse(response);
     } on TimeoutException catch (e) {
       debugPrint('[ApiClient] PATCH $path timeout: $e');
@@ -280,10 +338,12 @@ class ApiClient {
     if (!ApiConfig.isConfigured) return null;
     try {
       final uri = _buildUri(path);
-      final headers = await _getHeaders();
-      final response = await _httpClient
-          .delete(uri, headers: headers)
-          .timeout(Duration(milliseconds: ApiConfig.timeoutMs));
+      final response = await _sendWithAuthRetry(
+        path,
+        (headers) => _httpClient
+            .delete(uri, headers: headers)
+            .timeout(Duration(milliseconds: ApiConfig.timeoutMs)),
+      );
       return _processResponse(response);
     } catch (e) {
       debugPrint('[ApiClient] DELETE $path error: $e');

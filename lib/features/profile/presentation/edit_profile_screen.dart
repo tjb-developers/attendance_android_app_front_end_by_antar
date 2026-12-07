@@ -23,7 +23,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameController;
   late TextEditingController _mobileController;
-  late TextEditingController _addressController;
+  late TextEditingController _localityController;
+  late TextEditingController _cityController;
+  late TextEditingController _stateController;
+  late TextEditingController _pinController;
   DateTime? _dob;
   bool _saving = false;
 
@@ -31,12 +34,34 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   void initState() {
     super.initState();
     final employee = ref.read(authProvider).employee;
+    final parts = (employee?.residentialAddress ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
     _nameController = TextEditingController(text: employee?.fullName ?? '');
     _mobileController = TextEditingController(
       text: employee?.mobileNumber ?? '',
     );
-    _addressController = TextEditingController(
-      text: employee?.residentialAddress ?? '',
+    _localityController = TextEditingController(
+      text: (employee?.locality?.isNotEmpty == true)
+          ? employee!.locality!
+          : (parts.isNotEmpty ? parts[0] : ''),
+    );
+    _cityController = TextEditingController(
+      text: (employee?.city?.isNotEmpty == true)
+          ? employee!.city!
+          : (parts.length > 1 ? parts[1] : ''),
+    );
+    _stateController = TextEditingController(
+      text: (employee?.stateName?.isNotEmpty == true)
+          ? employee!.stateName!
+          : (parts.length > 2 ? parts[2] : ''),
+    );
+    _pinController = TextEditingController(
+      text: (employee?.pinCode?.isNotEmpty == true)
+          ? employee!.pinCode!
+          : (parts.length > 3 ? parts[3] : ''),
     );
     _dob = employee?.dateOfBirth;
   }
@@ -45,7 +70,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   void dispose() {
     _nameController.dispose();
     _mobileController.dispose();
-    _addressController.dispose();
+    _localityController.dispose();
+    _cityController.dispose();
+    _stateController.dispose();
+    _pinController.dispose();
     super.dispose();
   }
 
@@ -69,15 +97,27 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
+      final locality = _localityController.text.trim();
+      final city = _cityController.text.trim();
+      final stateName = _stateController.text.trim();
+      final pinCode = _pinController.text.trim();
+      final combinedAddress = [
+        locality,
+        city,
+        stateName,
+        pinCode,
+      ].where((s) => s.isNotEmpty).join(', ');
       await ref
           .read(authProvider.notifier)
           .updateProfile(
             fullName: _nameController.text.trim(),
             mobileNumber: _mobileController.text.trim(),
             dateOfBirth: _dob,
-            address: _addressController.text.trim().isNotEmpty
-                ? _addressController.text.trim()
-                : null,
+            address: combinedAddress.isNotEmpty ? combinedAddress : null,
+            locality: locality,
+            city: city,
+            stateName: stateName,
+            pinCode: pinCode,
           );
     } catch (_) {
       if (mounted)
@@ -285,15 +325,57 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                 ),
                 const SizedBox(height: 16),
                 AppTextField(
-                  label: 'Residential Address *',
-                  controller: _addressController,
-                  minLines: 3,
-                  maxLines: 6,
-                  keyboardType: TextInputType.multiline,
+                  label: 'Locality *',
+                  controller: _localityController,
                   prefixIcon: Icons.home_outlined,
                   validator: (val) {
                     if (val == null || val.trim().isEmpty) {
-                      return 'Residential address cannot be empty.';
+                      return 'Locality cannot be empty.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                AppTextField(
+                  label: 'City *',
+                  controller: _cityController,
+                  prefixIcon: Icons.location_city_outlined,
+                  validator: (val) {
+                    if (val == null || val.trim().isEmpty) {
+                      return 'City cannot be empty.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                AppTextField(
+                  label: 'State *',
+                  controller: _stateController,
+                  prefixIcon: Icons.map_outlined,
+                  validator: (val) {
+                    if (val == null || val.trim().isEmpty) {
+                      return 'State cannot be empty.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                AppTextField(
+                  label: 'PIN Code *',
+                  controller: _pinController,
+                  keyboardType: TextInputType.number,
+                  prefixIcon: Icons.pin_drop_outlined,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  validator: (val) {
+                    final trimmed = val?.trim() ?? '';
+                    if (trimmed.isEmpty) {
+                      return 'PIN Code cannot be empty.';
+                    }
+                    if (!RegExp(r'^[1-9]\d{5}$').hasMatch(trimmed)) {
+                      return 'Enter a valid 6-digit PIN Code (100000–999999).';
                     }
                     return null;
                   },

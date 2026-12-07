@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../auth/data/auth_repository.dart';
 import '../domain/announcement.dart';
 import 'notification_service.dart';
 
@@ -18,6 +19,9 @@ void notificationCallbackDispatcher() {
     try {
       WidgetsFlutterBinding.ensureInitialized();
       await ApiConfig.initialize();
+      ApiClient().configureAuthHandlers(
+        onUnauthorizedRefresh: AuthRepository().refreshSessionFromSavedCredentials,
+      );
       await NotificationService().initialize(requestPermission: false);
 
       if (!ApiConfig.isConfigured) return true;
