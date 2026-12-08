@@ -4,6 +4,7 @@ import '../../attendance/domain/attendance_event.dart';
 enum DayAttendanceStatus {
   present,
   absent,
+  notJoined,
   noAttendance,
   approvedLeave,
   pendingLeave,
@@ -16,8 +17,10 @@ enum DayAttendanceStatus {
         return 'Present';
       case DayAttendanceStatus.absent:
         return 'Absent';
+      case DayAttendanceStatus.notJoined:
+        return 'Not Joined';
       case DayAttendanceStatus.noAttendance:
-        return 'No attendance';
+        return 'Not Specified';
       case DayAttendanceStatus.approvedLeave:
         return 'Approved Leave';
       case DayAttendanceStatus.pendingLeave:

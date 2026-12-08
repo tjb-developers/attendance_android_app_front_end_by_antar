@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
@@ -282,6 +284,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
       profilePhotoUrl: photoUrl,
     );
     final saved = await _repository.saveProfile(updated);
+    if (mounted && state.employee?.id == saved.id) {
+      state = state.copyWith(employee: saved);
+    }
+  }
+
+  Future<void> uploadProfilePhoto({
+    required Uint8List bytes,
+    String filename = 'profile_photo.png',
+    String mimeSubtype = 'png',
+  }) async {
+    final current = state.employee;
+    if (current == null) return;
+    final saved = await _repository.uploadProfilePhoto(
+      employee: current,
+      bytes: bytes,
+      filename: filename,
+      mimeSubtype: mimeSubtype,
+    );
     if (mounted && state.employee?.id == saved.id) {
       state = state.copyWith(employee: saved);
     }

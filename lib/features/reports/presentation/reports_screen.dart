@@ -1,18 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../shared/widgets/portal_widgets.dart';
 import '../../attendance/providers/attendance_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../home/presentation/duty_header.dart';
 import '../providers/reports_provider.dart';
 import 'widgets/week_report_view.dart';
 import 'widgets/month_report_view.dart';
 import 'widgets/year_report_view.dart';
 
-class ReportsScreen extends ConsumerWidget {
+class ReportsScreen extends ConsumerStatefulWidget {
   const ReportsScreen({super.key});
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ReportsScreen> createState() => _ReportsScreenState();
+}
+
+class _ReportsScreenState extends ConsumerState<ReportsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(reportsProvider.notifier).refreshFromBackend();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(reportsProvider);
     final segment = state.selectedSegment;
     final notifier = ref.read(reportsProvider.notifier);
@@ -49,18 +67,28 @@ class ReportsScreen extends ConsumerWidget {
     final inSession = ref.watch(
       attendanceProvider.select((s) => s.isCheckedIn),
     );
+    final doj = ref.watch(authProvider.select((s) => s.employee?.dateOfJoining));
     return Scaffold(
       backgroundColor: portalSurface,
       body: PortalList(
         onRefresh: () async {
-          ref.read(reportsProvider.notifier).refresh();
+          await ref.read(reportsProvider.notifier).refreshFromBackend();
         },
         header: DutyHeader(
           kind: inSession ? DutyHeaderKind.working : DutyHeaderKind.checkIn,
           overlap: 0,
         ),
         children: [
-          const PortalHeading('Working hours report'),
+          PortalHeading(
+            'Working hours report',
+            trailing: PortalPill(
+              doj != null
+                  ? 'DOJ: ${DateFormat('dd MMM yyyy').format(doj)}'
+                  : 'DOJ: Not Set',
+              color: portalNavy,
+              background: const Color(0xffe2e8f0),
+            ),
+          ),
           PortalCard(
             padding: const EdgeInsets.all(5),
             child: Row(

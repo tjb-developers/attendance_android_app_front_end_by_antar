@@ -60,21 +60,27 @@ void notificationCallbackDispatcher() {
 
       final seenKey = 'portal.notifications.seen.$employeeId';
       final readKey = 'portal.announcements.read.$employeeId';
+      final initKey = 'portal.notifications.initialized.$employeeId';
       final seen = prefs.getStringList(seenKey)?.toSet() ?? <String>{};
       final read = prefs.getStringList(readKey)?.toSet() ?? <String>{};
+      final isFirstSync =
+          prefs.getBool(initKey) != true && seen.isEmpty;
 
       for (final n in notices) {
         if (n.id.isEmpty || n.read || read.contains(n.id) || seen.contains(n.id)) {
           continue;
         }
-        await NotificationService().showNotification(
-          title: n.title.isNotEmpty ? n.title : n.sender,
-          message: n.message,
-          notificationType: n.type,
-        );
+        if (!isFirstSync) {
+          await NotificationService().showNotification(
+            title: n.title.isNotEmpty ? n.title : n.sender,
+            message: n.message,
+            notificationType: n.type,
+          );
+        }
         seen.add(n.id);
       }
 
+      await prefs.setBool(initKey, true);
       await prefs.setStringList(seenKey, seen.toList());
     } catch (e) {
       debugPrint('[NotificationBackgroundSync] Background sync error: $e');

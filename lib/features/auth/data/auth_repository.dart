@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http_parser/http_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -198,6 +199,13 @@ class AuthRepository {
     final employee = _parseAndValidateEmployee(userData);
     await ApiClient().saveAuthToken(token);
     await _cacheUser(userData);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'portal.notifications.last_seen_at.${employee.id}',
+        DateTime.now().toUtc().toIso8601String(),
+      );
+    } catch (_) {}
 
     if (rememberMe) {
       await _secureStorage.write(
@@ -263,6 +271,42 @@ class AuthRepository {
       final refreshed = await getCurrentEmployee();
       if (refreshed != null) return refreshed;
     } catch (_) {}
+    return employee;
+  }
+
+  /// Upload profile photo via multipart/form-data to PUT /api/v1/employees/:id
+  Future<Employee> uploadProfilePhoto({
+    required Employee employee,
+    required Uint8List bytes,
+    String filename = 'profile_photo.png',
+    String mimeSubtype = 'png',
+  }) async {
+    if (!ApiConfig.isConfigured) {
+      throw ApiException(
+        'Backend API URL (API_BASE_URL) is not configured.',
+        statusCode: 400,
+      );
+    }
+    final result = await ApiClient().putMultipart(
+      '/employees/${employee.id}',
+      fileField: 'photo',
+      fileBytes: bytes,
+      filename: filename,
+      contentType: MediaType('image', mimeSubtype),
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('portal.profile.photo.${employee.id}');
+    } catch (_) {}
+    if (result is Map) {
+      final userData = result['employee'] ?? result['user'] ?? result['data'];
+      if (userData is Map<String, dynamic>) {
+        await _cacheUser(userData);
+        return _parseAndValidateEmployee(userData);
+      }
+    }
+    final refreshed = await getCurrentEmployee();
+    if (refreshed != null) return refreshed;
     return employee;
   }
 

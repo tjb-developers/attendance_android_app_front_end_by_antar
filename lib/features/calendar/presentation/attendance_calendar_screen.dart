@@ -81,6 +81,7 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
     final now = DateUtils.dateOnly(DateTime.now());
     final current = ref.watch(attendanceProvider);
     final repo = ref.watch(attendanceRepositoryProvider);
+    final schedule = ref.watch(officeBreakScheduleProvider);
     final reports = ref.watch(reportsProvider);
     final employee = ref.watch(authProvider.select((s) => s.employee));
     final requests = ref
@@ -100,10 +101,44 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
       return stored?.employeeId == employee?.id ? stored : null;
     }
 
-    _Mark classify(DateTime date) {
+    int lateMinutesFor(DateTime date) {
+      final calDay = repo.getCalendarDay(date);
+      final fallbackStart = schedule?.scheduleStartForDate(date);
+      if (calDay != null) {
+        final calLate = calDay.effectiveLateMinutes(
+          fallbackScheduleStart: fallbackStart,
+        );
+        if (calLate > 0) return calLate;
+      }
       final session = sessionFor(date);
-      if (session != null && session.isCheckedIn) {
-        return _Mark.onTime;
+      if (session != null && fallbackStart != null) {
+        final diff = session.checkInTime.difference(fallbackStart).inMinutes;
+        if (diff > 0) return diff;
+      }
+      return 0;
+    }
+
+    int earlyExitMinutesFor(DateTime date) {
+      final calDay = repo.getCalendarDay(date);
+      final fallbackEnd = schedule?.scheduleEndForDate(date);
+      if (calDay != null) {
+        final calEarly = calDay.effectiveEarlyExitMinutes(
+          fallbackScheduleEnd: fallbackEnd,
+        );
+        if (calEarly > 0) return calEarly;
+      }
+      final session = sessionFor(date);
+      if (session?.checkOutTime != null && fallbackEnd != null) {
+        final diff = fallbackEnd.difference(session!.checkOutTime!).inMinutes;
+        if (diff > 0) return diff;
+      }
+      return 0;
+    }
+
+    _Mark classify(DateTime date) {
+      final doj = employee?.dateOfJoining;
+      if (doj != null && date.isBefore(DateUtils.dateOnly(doj))) {
+        return _Mark.empty;
       }
       final calDay = repo.getCalendarDay(date);
       if (calDay != null) {
@@ -112,8 +147,9 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
           case 'in_progress':
           case 'weekly_off_worked':
           case 'holiday_worked':
-            return _Mark.onTime;
+            return lateMinutesFor(date) > 0 ? _Mark.late : _Mark.onTime;
           case 'official_holiday':
+          case 'holiday':
             return _Mark.holiday;
           case 'on_leave':
             return _Mark.leave;
@@ -123,6 +159,7 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
             return _Mark.absent;
           case 'not_joined':
           case 'scheduled':
+          default:
             return _Mark.empty;
         }
       }
@@ -145,7 +182,8 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
         return _Mark.holiday;
       }
       if (!workdays.contains(date.weekday)) return _Mark.off;
-      return date.isBefore(now) ? _Mark.absent : _Mark.empty;
+      // Do not fabricate Absent if the backend did not return absent.
+      return _Mark.empty;
     }
 
     final month = DateTime(_selected.year, _selected.month);
@@ -187,15 +225,26 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
                   e.eventType == AttendanceEventType.automaticBreakStarted),
         )
         .length;
+    final selectedCalDay = repo.getCalendarDay(_selected);
+    final doj = employee?.dateOfJoining;
+    final isNotJoinedSelected =
+        (doj != null && _selected.isBefore(DateUtils.dateOnly(doj))) ||
+        selectedCalDay?.status.toLowerCase() == 'not_joined';
+    final selectedLateMin = lateMinutesFor(_selected);
+    final selectedEarlyMin = earlyExitMinutesFor(_selected);
     final dayStatus = switch (mark) {
-      _Mark.onTime => 'Present',
-      _Mark.late => 'Late Arrival',
+      _Mark.onTime => 'On Time',
+      _Mark.late =>
+        selectedLateMin > 0
+            ? 'Late (${AppFormatters.formatMinutes(selectedLateMin)})'
+            : 'Late Arrival',
       _Mark.holiday => 'Holiday',
       _Mark.leave => 'Approved Leave',
       _Mark.pending => 'Pending Leave',
       _Mark.off => 'Weekly Off',
       _Mark.absent => 'Absent',
-      _Mark.empty => isToday ? 'Awaiting check-in' : 'Scheduled',
+      _Mark.empty =>
+        isNotJoinedSelected ? 'Not Joined' : 'Not Specified',
     };
     return Scaffold(
       backgroundColor: const Color(0xfff3f6fa),
@@ -211,7 +260,16 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
           overlap: 0,
         ),
         children: [
-          const PortalHeading('Attendance Logs'),
+          PortalHeading(
+            'Attendance Logs',
+            trailing: PortalPill(
+              doj != null
+                  ? 'DOJ: ${DateFormat('dd MMM yyyy').format(doj)}'
+                  : 'DOJ: Not Set',
+              color: portalNavy,
+              background: const Color(0xffe2e8f0),
+            ),
+          ),
           PortalCard(
             radius: 24,
             padding: const EdgeInsets.all(16),
@@ -274,8 +332,10 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
                       const SizedBox(width: 9),
                       _CalendarStat(
                         label: 'Late Arrival',
-                        value: '—',
-                        badge: 'Late',
+                        value: '$late',
+                        badge: selectedLateMin > 0
+                            ? AppFormatters.formatMinutes(selectedLateMin)
+                            : 'Late',
                         color: portalRose,
                         icon: Icons.schedule_rounded,
                       ),
@@ -545,8 +605,15 @@ class _AttendanceCalendarState extends ConsumerState<AttendanceCalendarScreen> {
                                 style: portalType(11, weight: FontWeight.w700),
                               ),
                               Text(
-                                'Last Out Punch',
-                                style: portalType(10, color: portalMuted),
+                                selectedEarlyMin > 0
+                                    ? 'Early Exit (${AppFormatters.formatMinutes(selectedEarlyMin)})'
+                                    : 'Last Out Punch',
+                                style: portalType(
+                                  10,
+                                  color: selectedEarlyMin > 0
+                                      ? portalRose
+                                      : portalMuted,
+                                ),
                               ),
                             ],
                           ),

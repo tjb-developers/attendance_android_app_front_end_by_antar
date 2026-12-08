@@ -4,6 +4,7 @@ class CalendarDay {
   final String? actualOfficeId;
   final DateTime? checkInAt;
   final DateTime? checkOutAt;
+  final DateTime? scheduleStartAt;
   final DateTime? scheduleEndAt;
   final DateTime? breakStartAt;
   final DateTime? breakEndAt;
@@ -12,7 +13,12 @@ class CalendarDay {
   final String? officeVisitReason;
   final int regularWorkDuration;
   final int totalWorkDuration;
+  final int creditedWorkMinutes;
   final int totalOvertimeDuration;
+  final int overtimeDuration;
+  final String? overtimeStatus;
+  final int lateDuration;
+  final int earlyExitDuration;
   final int breakDuration;
   final int officeVisitDuration;
   final String? officeId;
@@ -34,6 +40,7 @@ class CalendarDay {
     this.actualOfficeId,
     this.checkInAt,
     this.checkOutAt,
+    this.scheduleStartAt,
     this.scheduleEndAt,
     this.breakStartAt,
     this.breakEndAt,
@@ -42,7 +49,12 @@ class CalendarDay {
     this.officeVisitReason,
     this.regularWorkDuration = 0,
     this.totalWorkDuration = 0,
+    this.creditedWorkMinutes = 0,
     this.totalOvertimeDuration = 0,
+    this.overtimeDuration = 0,
+    this.overtimeStatus,
+    this.lateDuration = 0,
+    this.earlyExitDuration = 0,
     this.breakDuration = 0,
     this.officeVisitDuration = 0,
     this.officeId,
@@ -70,6 +82,9 @@ class CalendarDay {
       checkOutAt: json['check_out_at'] != null
           ? DateTime.tryParse(json['check_out_at'].toString())
           : null,
+      scheduleStartAt: json['schedule_start_at'] != null
+          ? DateTime.tryParse(json['schedule_start_at'].toString())
+          : null,
       scheduleEndAt: json['schedule_end_at'] != null
           ? DateTime.tryParse(json['schedule_end_at'].toString())
           : null,
@@ -88,8 +103,14 @@ class CalendarDay {
       officeVisitReason: json['office_visit_reason']?.toString(),
       regularWorkDuration: (json['regular_work_duration'] as num?)?.toInt() ?? 0,
       totalWorkDuration: (json['total_work_duration'] as num?)?.toInt() ?? 0,
+      creditedWorkMinutes:
+          (json['credited_work_minutes'] as num?)?.toInt() ?? 0,
       totalOvertimeDuration:
           (json['total_overtime_duration'] as num?)?.toInt() ?? 0,
+      overtimeDuration: (json['overtime_duration'] as num?)?.toInt() ?? 0,
+      overtimeStatus: json['overtime_status']?.toString(),
+      lateDuration: (json['late_duration'] as num?)?.toInt() ?? 0,
+      earlyExitDuration: (json['early_exit_duration'] as num?)?.toInt() ?? 0,
       breakDuration: (json['break_duration'] as num?)?.toInt() ?? 0,
       officeVisitDuration:
           (json['office_visit_duration'] as num?)?.toInt() ?? 0,
@@ -111,6 +132,43 @@ class CalendarDay {
       status: (json['status'] ?? 'scheduled').toString(),
       persistedAttendance: json['persisted_attendance'] == true,
     );
+  }
+
+  /// Effective late minutes using backend `late_duration`, or fallback to `check_in_at - schedule_start_at`.
+  int effectiveLateMinutes({DateTime? fallbackScheduleStart}) {
+    if (lateDuration > 0) return lateDuration;
+    final checkIn = checkInAt?.toLocal();
+    final schedStart = scheduleStartAt?.toLocal() ?? fallbackScheduleStart;
+    if (checkIn == null || schedStart == null) return 0;
+    final diff = checkIn.difference(schedStart).inMinutes;
+    return diff > 0 ? diff : 0;
+  }
+
+  /// Effective early-exit minutes using backend `early_exit_duration`, or fallback to `schedule_end_at - check_out_at`.
+  int effectiveEarlyExitMinutes({DateTime? fallbackScheduleEnd}) {
+    if (earlyExitDuration > 0) return earlyExitDuration;
+    final checkOut = checkOutAt?.toLocal();
+    final schedEnd = scheduleEndAt?.toLocal() ?? fallbackScheduleEnd;
+    if (checkOut == null || schedEnd == null) return 0;
+    final diff = schedEnd.difference(checkOut).inMinutes;
+    return diff > 0 ? diff : 0;
+  }
+
+  /// Effective work minutes using `credited_work_minutes`, falling back to
+  /// `total_work_duration` and then `regular_work_duration`.
+  int get effectiveWorkMinutes {
+    if (creditedWorkMinutes > 0) return creditedWorkMinutes;
+    if (totalWorkDuration > 0) return totalWorkDuration;
+    return regularWorkDuration;
+  }
+
+  /// Credited overtime only counts `approved_overtime_minutes` (or `overtime_duration` when `overtime_status == "approved"`).
+  int get creditedOvertimeMinutes {
+    if (approvedOvertimeMinutes > 0) return approvedOvertimeMinutes;
+    if (overtimeStatus?.toLowerCase() == 'approved' && overtimeDuration > 0) {
+      return overtimeDuration;
+    }
+    return 0;
   }
 }
 
@@ -258,6 +316,22 @@ class OfficeBreakSchedule {
     if (start.isNotEmpty && end.isNotEmpty) return '$start - $end';
     return 'Assigned duty shift';
   }
+
+  DateTime? _parseTimeOnDate(DateTime date, String? hhmmss) {
+    if (hhmmss == null || hhmmss.isEmpty) return null;
+    final parts = hhmmss.split(':');
+    if (parts.length < 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return null;
+    return DateTime(date.year, date.month, date.day, h, m);
+  }
+
+  DateTime? scheduleStartForDate(DateTime date) =>
+      _parseTimeOnDate(date, workingStartTime);
+
+  DateTime? scheduleEndForDate(DateTime date) =>
+      _parseTimeOnDate(date, workingEndTime);
 
   String? get breakWindowLabel {
     if (!configured) return null;

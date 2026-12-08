@@ -53,6 +53,7 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
         }
       }),
       ref.read(leaveProvider.notifier).refreshFromBackend(emp.id),
+      repo.fetchHolidays(),
       _loadHolidaysForMonth(_focusedDay),
     ]);
   }
@@ -111,7 +112,7 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
 
   String get _leaveTypeName => switch (_type) {
     'CL' => 'Casual Leave',
-    'PL' => 'Privilege Leave',
+    'PL' => 'Paid Leave',
     'EL' => 'Earned Leave',
     _ => _type,
   };
@@ -527,7 +528,7 @@ class _ApplicationState extends ConsumerState<LeaveApplicationScreen> {
                       ),
                       DropdownMenuItem(
                         value: 'PL',
-                        child: Text('Privilege Leave (PL)'),
+                        child: Text('Paid Leave (PL)'),
                       ),
                       DropdownMenuItem(
                         value: 'EL',

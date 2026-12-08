@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,10 +14,10 @@ import '../constants/app_constants.dart';
 /// Values can be supplied at build/run time using --dart-define or from .env
 class ApiConfig {
   /// Base URL of the backend REST API
-  /// e.g. http://192.168.0.130:8000/api/v1
+  /// e.g. https://attendancetrackerbackend.tripurajalboard.com/api/v1
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://192.168.0.130:8000/api/v1',
+    defaultValue: 'https://attendancetrackerbackend.tripurajalboard.com/api/v1',
   );
 
   /// Request timeout in milliseconds (default: 30 seconds)
@@ -304,6 +305,56 @@ class ApiClient {
       );
     } catch (e) {
       debugPrint('[ApiClient] PUT $path error: $e');
+      rethrow;
+    }
+  }
+
+  /// Perform multipart/form-data PUT request (e.g. profile photo upload)
+  Future<dynamic> putMultipart(
+    String path, {
+    required String fileField,
+    required Uint8List fileBytes,
+    required String filename,
+    MediaType? contentType,
+    Map<String, String>? fields,
+  }) async {
+    if (!ApiConfig.isConfigured) return null;
+    try {
+      final uri = _buildUri(path);
+      Future<http.Response> sendMultipart(Map<String, String> headers) async {
+        final req = http.MultipartRequest('PUT', uri);
+        final token = headers['Authorization'];
+        if (token != null && token.isNotEmpty) {
+          req.headers['Authorization'] = token;
+        }
+        req.headers['Accept'] = 'application/json';
+        if (fields != null && fields.isNotEmpty) {
+          req.fields.addAll(fields);
+        }
+        req.files.add(
+          http.MultipartFile.fromBytes(
+            fileField,
+            fileBytes,
+            filename: filename,
+            contentType: contentType,
+          ),
+        );
+        final streamed = await _httpClient
+            .send(req)
+            .timeout(Duration(milliseconds: ApiConfig.timeoutMs));
+        return http.Response.fromStream(streamed);
+      }
+
+      final response = await _sendWithAuthRetry(path, sendMultipart);
+      return _processResponse(response);
+    } on TimeoutException catch (e) {
+      debugPrint('[ApiClient] PUT multipart $path timeout: $e');
+      throw ApiException(
+        'Connection timed out. Check that your phone is on the same Wi-Fi as the server.',
+        statusCode: 408,
+      );
+    } catch (e) {
+      debugPrint('[ApiClient] PUT multipart $path error: $e');
       rethrow;
     }
   }

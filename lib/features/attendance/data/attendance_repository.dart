@@ -23,6 +23,7 @@ class AttendanceRepository {
   final List<LeaveRequest> _leaveRequests = [];
   final List<LeaveBalance> _leaveBalances = [];
   final Map<String, CalendarDay> _calendarDaysByDate = {};
+  final Set<String> _holidayDates = {};
   CalendarSummary? _latestMonthSummary;
   String? _latestSummaryMonthKey;
   OfficeBreakSchedule? _breakSchedule;
@@ -35,10 +36,13 @@ class AttendanceRepository {
 
   CalendarDay? getCalendarDay(DateTime date) => _calendarDaysByDate[_ymd(date)];
   bool isHolidayDate(DateTime date) {
+    final key = _ymd(date);
+    if (_holidayDates.contains(key)) return true;
     final day = getCalendarDay(date);
     if (day == null) return false;
     return day.dayType.toLowerCase() == 'holiday' ||
-        day.status.toLowerCase() == 'holiday';
+        day.status.toLowerCase() == 'holiday' ||
+        day.status.toLowerCase() == 'official_holiday';
   }
 
   List<LeaveBalance> getLeaveEntitlements() =>
@@ -96,7 +100,7 @@ class AttendanceRepository {
         final normalized = [
           byCode['CL'] ?? const LeaveBalance('CL', 'Casual Leave', null, null),
           byCode['PL'] ??
-              const LeaveBalance('PL', 'Privilege Leave', null, null),
+              const LeaveBalance('PL', 'Paid Leave', null, null),
           byCode['EL'] ?? const LeaveBalance('EL', 'Earned Leave', null, null),
         ];
         _leaveBalances
@@ -154,6 +158,39 @@ class AttendanceRepository {
       debugPrint('[AttendanceRepository] fetchRosters notice: $e');
     }
     return [];
+  }
+
+  /// Fetch Official Holidays from GET /api/v1/holidays
+  Future<Set<String>> fetchHolidays() async {
+    if (!ApiConfig.isConfigured) return _holidayDates;
+    try {
+      final result = await ApiClient().get('/holidays');
+      final raw = result is Map
+          ? (result['holidays'] ?? result['data'])
+          : result;
+      if (raw is List) {
+        final dates = <String>{};
+        for (final item in raw) {
+          if (item is Map) {
+            final rawDate =
+                (item['holiday_date'] ?? item['date'] ?? item['day'] ?? '')
+                    .toString();
+            final parsed = DateTime.tryParse(rawDate);
+            if (parsed != null) {
+              dates.add(_ymd(parsed));
+            } else if (rawDate.length >= 10) {
+              dates.add(rawDate.substring(0, 10));
+            }
+          }
+        }
+        _holidayDates
+          ..clear()
+          ..addAll(dates);
+      }
+    } catch (e) {
+      debugPrint('[AttendanceRepository] fetchHolidays notice: $e');
+    }
+    return Set.unmodifiable(_holidayDates);
   }
 
   /// Fetch Special Dates from GET /api/v1/attendance/special-dates
@@ -248,7 +285,7 @@ class AttendanceRepository {
                                 'pending'))
                     ? day.officeVisitDuration
                     : 0),
-            confirmedWorkingMinutes: day.regularWorkDuration,
+            confirmedWorkingMinutes: day.effectiveWorkMinutes,
             checkInLatitude: 0.0,
             checkInLongitude: 0.0,
             checkInDistanceMeters: 0.0,
@@ -378,8 +415,15 @@ class AttendanceRepository {
         }
       }
     }
-    _latestMonthSummary = parsed.summary;
-    _latestSummaryMonthKey = '${from.year}-${from.month}';
+    final isFullCalendarMonth =
+        from.day == 1 &&
+        to.year == from.year &&
+        to.month == from.month &&
+        to.day == DateTime(from.year, from.month + 1, 0).day;
+    if (isFullCalendarMonth) {
+      _latestMonthSummary = parsed.summary;
+      _latestSummaryMonthKey = '${from.year}-${from.month}';
+    }
     return parsed;
   }
 
@@ -1028,7 +1072,7 @@ class AttendanceRepository {
 
     final code = switch (leaveType.toUpperCase()) {
       'CL' || 'CASUAL LEAVE' => 'CL',
-      'PL' || 'PRIVILEGE LEAVE' => 'PL',
+      'PL' || 'PAID LEAVE' || 'PRIVILEGE LEAVE' => 'PL',
       'EL' || 'EARNED LEAVE' => 'EL',
       _ => leaveType,
     };

@@ -67,6 +67,7 @@ class LeaveRequest {
       case 'CASUAL LEAVE':
         return 'CL';
       case 'PL':
+      case 'PAID LEAVE':
       case 'PRIVILEGE LEAVE':
         return 'PL';
       case 'EL':
@@ -82,7 +83,7 @@ class LeaveRequest {
       case 'CL':
         return 'Casual Leave';
       case 'PL':
-        return 'Privilege Leave';
+        return 'Paid Leave';
       case 'EL':
         return 'Earned Leave';
       default:

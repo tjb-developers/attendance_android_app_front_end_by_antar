@@ -3,6 +3,7 @@ import '../domain/report_models.dart';
 import '../../attendance/data/attendance_repository.dart';
 import '../../attendance/domain/attendance_interval.dart';
 import '../../attendance/providers/attendance_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 
 enum ReportSegment { week, month, year }
 
@@ -56,78 +57,201 @@ class ReportsState {
 
 class ReportsNotifier extends StateNotifier<ReportsState> {
   final AttendanceRepository _repository;
+  final String? _employeeId;
+  final DateTime? _dateOfJoining;
 
-  ReportsNotifier(this._repository)
-      : super(
-          ReportsState(
-            selectedDate: DateTime.now(),
-            selectedMonth: DateTime.now().month,
-            selectedYear: DateTime.now().year,
-            dayReport: _generateDayReport(DateTime.now(), _repository),
-            weekReport: _generateWeekReport(DateTime.now(), _repository),
-            monthReport: _generateMonthReport(DateTime.now().year, DateTime.now().month, _repository),
-            yearReport: _generateYearReport(DateTime.now().year, _repository),
-          ),
-        );
+  ReportsNotifier(
+    this._repository, {
+    String? employeeId,
+    DateTime? dateOfJoining,
+  }) : _employeeId = employeeId,
+       _dateOfJoining = dateOfJoining,
+       super(
+         ReportsState(
+           selectedDate: DateTime.now(),
+           selectedMonth: DateTime.now().month,
+           selectedYear: DateTime.now().year,
+           dayReport: _generateDayReport(
+             DateTime.now(),
+             _repository,
+             dateOfJoining: dateOfJoining,
+           ),
+           weekReport: _generateWeekReport(
+             DateTime.now(),
+             _repository,
+             dateOfJoining: dateOfJoining,
+           ),
+           monthReport: _generateMonthReport(
+             DateTime.now().year,
+             DateTime.now().month,
+             _repository,
+             dateOfJoining: dateOfJoining,
+           ),
+           yearReport: _generateYearReport(
+             DateTime.now().year,
+             _repository,
+             dateOfJoining: dateOfJoining,
+           ),
+         ),
+       ) {
+    if (employeeId != null && employeeId.isNotEmpty) {
+      Future.microtask(refreshFromBackend);
+    }
+  }
+
+  Future<void> refreshFromBackend() async {
+    final now = DateTime.now();
+    final weekStart = state.weekReport.startOfWeek;
+    final weekEnd = state.weekReport.endOfWeek;
+    final selectedMonthStart = DateTime(
+      state.selectedYear,
+      state.selectedMonth,
+      1,
+    );
+    final selectedMonthEnd = DateTime(
+      state.selectedYear,
+      state.selectedMonth + 1,
+      0,
+    );
+    await _fetchRangeAndRefresh(selectedMonthStart, selectedMonthEnd);
+    final needsWeekFetch =
+        weekStart.isBefore(selectedMonthStart) ||
+        weekEnd.isAfter(selectedMonthEnd);
+    if (needsWeekFetch) {
+      await _fetchRangeAndRefresh(weekStart, weekEnd);
+    }
+    if (now.year != state.selectedYear || now.month != state.selectedMonth) {
+      await _fetchRangeAndRefresh(
+        DateTime(now.year, now.month, 1),
+        DateTime(now.year, now.month + 1, 0),
+      );
+    }
+  }
+
+  Future<void> _fetchRangeAndRefresh(DateTime from, DateTime to) async {
+    final empId = _employeeId;
+    if (empId == null || empId.isEmpty) return;
+    try {
+      await _repository.fetchCalendar(from: from, to: to, empId: empId);
+      if (mounted) refresh();
+    } catch (_) {}
+  }
 
   void selectSegment(ReportSegment segment) {
     state = state.copyWith(selectedSegment: segment);
   }
 
   void selectDate(DateTime date) {
-    final dayReport = _generateDayReport(date, _repository);
+    final dayReport = _generateDayReport(
+      date,
+      _repository,
+      dateOfJoining: _dateOfJoining,
+    );
     state = state.copyWith(selectedDate: date, dayReport: dayReport);
   }
 
   void selectWeek(DateTime date) {
-    final weekReport = _generateWeekReport(date, _repository);
+    final weekReport = _generateWeekReport(
+      date,
+      _repository,
+      dateOfJoining: _dateOfJoining,
+    );
     state = state.copyWith(selectedDate: date, weekReport: weekReport);
+    _fetchRangeAndRefresh(weekReport.startOfWeek, weekReport.endOfWeek);
   }
 
   void selectMonthYear(int year, int month) {
-    final monthReport = _generateMonthReport(year, month, _repository);
+    final monthReport = _generateMonthReport(
+      year,
+      month,
+      _repository,
+      dateOfJoining: _dateOfJoining,
+    );
     state = state.copyWith(
       selectedYear: year,
       selectedMonth: month,
       monthReport: monthReport,
     );
+    _fetchRangeAndRefresh(
+      DateTime(year, month, 1),
+      DateTime(year, month + 1, 0),
+    );
   }
 
   void selectYear(int year) {
-    final yearReport = _generateYearReport(year, _repository);
+    final yearReport = _generateYearReport(
+      year,
+      _repository,
+      dateOfJoining: _dateOfJoining,
+    );
     state = state.copyWith(selectedYear: year, yearReport: yearReport);
   }
 
   void refresh() {
+    if (!mounted) return;
     state = state.copyWith(
-      dayReport: _generateDayReport(state.selectedDate, _repository),
-      weekReport: _generateWeekReport(state.selectedDate, _repository),
-      monthReport: _generateMonthReport(state.selectedYear, state.selectedMonth, _repository),
-      yearReport: _generateYearReport(state.selectedYear, _repository),
+      dayReport: _generateDayReport(
+        state.selectedDate,
+        _repository,
+        dateOfJoining: _dateOfJoining,
+      ),
+      weekReport: _generateWeekReport(
+        state.selectedDate,
+        _repository,
+        dateOfJoining: _dateOfJoining,
+      ),
+      monthReport: _generateMonthReport(
+        state.selectedYear,
+        state.selectedMonth,
+        _repository,
+        dateOfJoining: _dateOfJoining,
+      ),
+      yearReport: _generateYearReport(
+        state.selectedYear,
+        _repository,
+        dateOfJoining: _dateOfJoining,
+      ),
     );
   }
 
-  static DayReportData _generateDayReport(DateTime date, AttendanceRepository repo) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+  static DayReportData _generateDayReport(
+    DateTime date,
+    AttendanceRepository repo, {
+    DateTime? dateOfJoining,
+  }) {
     final targetDate = DateTime(date.year, date.month, date.day);
+
+    if (dateOfJoining != null) {
+      final dojOnly = DateTime(
+        dateOfJoining.year,
+        dateOfJoining.month,
+        dateOfJoining.day,
+      );
+      if (targetDate.isBefore(dojOnly)) {
+        return DayReportData(
+          date: date,
+          status: DayAttendanceStatus.notJoined,
+        );
+      }
+    }
 
     final calDay = repo.getCalendarDay(targetDate);
     final session = repo.getSessionForDate(targetDate);
 
     if (calDay != null) {
-      final otMin = calDay.totalOvertimeDuration > 0
-          ? calDay.totalOvertimeDuration
-          : (calDay.approvedOvertimeMinutes + calDay.pendingOvertimeMinutes);
+      final otMin = calDay.creditedOvertimeMinutes;
       final otVerified =
           otMin > 0 &&
-          calDay.pendingOvertimeMinutes == 0 &&
-          calDay.approvedOvertimeMinutes > 0;
+          (calDay.overtimeReviewComplete ||
+              calDay.approvedOvertimeMinutes > 0 ||
+              calDay.overtimeStatus?.toLowerCase() == 'approved');
       final s = calDay.status.toLowerCase();
       final DayAttendanceStatus status;
-      if (s == 'weekly_off') {
+      if (s == 'not_joined') {
+        status = DayAttendanceStatus.notJoined;
+      } else if (s == 'weekly_off') {
         status = DayAttendanceStatus.weeklyOff;
-      } else if (s == 'official_holiday') {
+      } else if (s == 'official_holiday' || s == 'holiday') {
         status = DayAttendanceStatus.holiday;
       } else if (s == 'on_leave' || calDay.hasApprovedLeave) {
         status = DayAttendanceStatus.approvedLeave;
@@ -140,22 +264,31 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
           s == 'weekly_off_worked') {
         status = DayAttendanceStatus.present;
       } else {
-        status = targetDate.isBefore(today)
-            ? DayAttendanceStatus.absent
-            : DayAttendanceStatus.noAttendance;
+        // Do not fabricate Absent if the backend did not return absent.
+        status = DayAttendanceStatus.noAttendance;
       }
 
-      final workMin = session?.confirmedWorkingMinutes ??
-          (calDay.totalWorkDuration > 0
-              ? calDay.totalWorkDuration
-              : calDay.regularWorkDuration);
+      if (status == DayAttendanceStatus.notJoined) {
+        return DayReportData(
+          date: date,
+          status: DayAttendanceStatus.notJoined,
+        );
+      }
+
+      final apiWork = calDay.effectiveWorkMinutes;
+      final sessionWork = session?.confirmedWorkingMinutes ?? 0;
+      final workMin = apiWork > 0 ? apiWork : sessionWork;
       return DayReportData(
         date: date,
         status: status,
-        checkIn: session?.checkInTime ?? calDay.checkInAt?.toLocal(),
-        checkOut: session?.checkOutTime ?? calDay.checkOutAt?.toLocal(),
-        workingMinutes: session?.officeWorkingMinutes ?? calDay.regularWorkDuration,
-        breakMinutes: session?.actualBreakMinutes ?? calDay.breakDuration,
+        checkIn: calDay.checkInAt?.toLocal() ?? session?.checkInTime,
+        checkOut: calDay.checkOutAt?.toLocal() ?? session?.checkOutTime,
+        workingMinutes: calDay.regularWorkDuration > 0
+            ? calDay.regularWorkDuration
+            : (session?.officeWorkingMinutes ?? 0),
+        breakMinutes: calDay.breakDuration > 0
+            ? calDay.breakDuration
+            : (session?.actualBreakMinutes ?? 0),
         approvedOfficialWorkMinutes: calDay.approvedOfficialWorkMinutes > 0
             ? calDay.approvedOfficialWorkMinutes
             : (session?.approvedOfficialWorkMinutes ?? 0),
@@ -203,37 +336,8 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
       );
     }
 
-    // 3. Check session (today's active session or historical session)
-    if (session != null) {
-      return DayReportData(
-        date: date,
-        status: DayAttendanceStatus.present,
-        checkIn: session.checkInTime,
-        checkOut: session.checkOutTime,
-        workingMinutes: session.officeWorkingMinutes,
-        breakMinutes: session.actualBreakMinutes,
-        approvedOfficialWorkMinutes: session.approvedOfficialWorkMinutes,
-        pendingOfficialWorkMinutes: session.pendingOfficialWorkMinutes,
-        confirmedWorkingMinutes: session.confirmedWorkingMinutes,
-        events: repo.getEventsForDate(targetDate),
-      );
-    }
-
-    // 4. Past working day with no attendance recorded -> absent with 0 minutes
-    if (targetDate.isBefore(today)) {
-      return DayReportData(
-        date: date,
-        status: DayAttendanceStatus.absent,
-        workingMinutes: 0,
-        breakMinutes: 0,
-        approvedOfficialWorkMinutes: 0,
-        pendingOfficialWorkMinutes: 0,
-        confirmedWorkingMinutes: 0,
-        events: const [],
-      );
-    }
-
-    // 5. Today (not checked in yet) or future working date -> No attendance
+    // 3. No API attendance record for this date -> Not Specified
+    //    (Only show Present or Absent when returned by the backend API.)
     return DayReportData(
       date: date,
       status: DayAttendanceStatus.noAttendance,
@@ -246,8 +350,17 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     );
   }
 
-  static WeekReportData _generateWeekReport(DateTime referenceDate, AttendanceRepository repo) {
-    final monday = referenceDate.subtract(Duration(days: referenceDate.weekday - 1));
+  static WeekReportData _generateWeekReport(
+    DateTime referenceDate,
+    AttendanceRepository repo, {
+    DateTime? dateOfJoining,
+  }) {
+    final refDay = DateTime(
+      referenceDate.year,
+      referenceDate.month,
+      referenceDate.day,
+    );
+    final monday = refDay.subtract(Duration(days: refDay.weekday - 1));
     final daysList = <WeekDayDataPoint>[];
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -263,12 +376,17 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     final today = DateTime(now.year, now.month, now.day);
 
     for (int i = 0; i < 7; i++) {
-      final curDate = monday.add(Duration(days: i));
-      final dayReport = _generateDayReport(curDate, repo);
+      final curDate = DateTime(monday.year, monday.month, monday.day + i);
+      final dayReport = _generateDayReport(
+        curDate,
+        repo,
+        dateOfJoining: dateOfJoining,
+      );
       final isPastOrToday = !curDate.isAfter(today);
 
       if (dayReport.status != DayAttendanceStatus.weeklyOff &&
-          dayReport.status != DayAttendanceStatus.holiday) {
+          dayReport.status != DayAttendanceStatus.holiday &&
+          dayReport.status != DayAttendanceStatus.notJoined) {
         workingDays++;
         if (dayReport.status == DayAttendanceStatus.present &&
             isPastOrToday) {
@@ -314,7 +432,12 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     );
   }
 
-  static MonthReportData _generateMonthReport(int year, int month, AttendanceRepository repo) {
+  static MonthReportData _generateMonthReport(
+    int year,
+    int month,
+    AttendanceRepository repo, {
+    DateTime? dateOfJoining,
+  }) {
     final daysInMonth = DateTime(year, month + 1, 0).day;
     final dailyPoints = <MonthDailyDataPoint>[];
 
@@ -324,6 +447,7 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     int approvedLeaveDays = 0;
     int holidays = 0;
     int weeklyOffs = 0;
+    int notJoinedDays = 0;
 
     int totalWorkMinutes = 0;
     int totalBreakMinutes = 0;
@@ -336,10 +460,17 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
 
     for (int d = 1; d <= daysInMonth; d++) {
       final curDate = DateTime(year, month, d);
-      final dayReport = _generateDayReport(curDate, repo);
+      final dayReport = _generateDayReport(
+        curDate,
+        repo,
+        dateOfJoining: dateOfJoining,
+      );
       final isPastOrToday = !curDate.isAfter(today);
 
       switch (dayReport.status) {
+        case DayAttendanceStatus.notJoined:
+          notJoinedDays++;
+          dailyPoints.add(MonthDailyDataPoint(day: d, workingHours: 0, status: DayAttendanceStatus.notJoined));
         case DayAttendanceStatus.weeklyOff:
           weeklyOffs++;
           dailyPoints.add(MonthDailyDataPoint(day: d, workingHours: 0, status: DayAttendanceStatus.weeklyOff));
@@ -382,19 +513,14 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     if (apiSummary != null) {
       final apiWorkingDays = (apiSummary.calendarDays -
               apiSummary.weeklyOffDays -
-              apiSummary.officialHolidays)
+              apiSummary.officialHolidays -
+              notJoinedDays)
           .clamp(0, daysInMonth);
       final apiAvgHours = apiSummary.presentDays > 0
           ? (apiSummary.totalWorkMinutes / 60.0) / apiSummary.presentDays
           : 0.0;
-      final apiOvertime = apiSummary.calculatedOvertimeMinutes > 0
-          ? apiSummary.calculatedOvertimeMinutes
-          : (apiSummary.approvedOvertimeMinutes +
-              apiSummary.pendingOvertimeMinutes);
-      final apiOvertimeVerified =
-          apiOvertime > 0 &&
-          apiSummary.pendingOvertimeMinutes == 0 &&
-          apiSummary.approvedOvertimeMinutes > 0;
+      final apiOvertime = apiSummary.approvedOvertimeMinutes;
+      final apiOvertimeVerified = apiOvertime > 0;
       return MonthReportData(
         year: year,
         month: month,
@@ -435,7 +561,11 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     );
   }
 
-  static YearReportData _generateYearReport(int year, AttendanceRepository repo) {
+  static YearReportData _generateYearReport(
+    int year,
+    AttendanceRepository repo, {
+    DateTime? dateOfJoining,
+  }) {
     const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final monthPoints = <YearMonthlyDataPoint>[];
 
@@ -451,7 +581,12 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     final now = DateTime.now();
 
     for (int m = 1; m <= 12; m++) {
-      final monthData = _generateMonthReport(year, m, repo);
+      final monthData = _generateMonthReport(
+        year,
+        m,
+        repo,
+        dateOfJoining: dateOfJoining,
+      );
       final monthWorkingHours = monthData.totalWorkingMinutes / 60.0;
 
       monthPoints.add(
@@ -495,5 +630,22 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
 
 final reportsProvider = StateNotifierProvider<ReportsNotifier, ReportsState>((ref) {
   final repo = ref.watch(attendanceRepositoryProvider);
-  return ReportsNotifier(repo);
+  final empId = ref.watch(authProvider.select((s) => s.employee?.id));
+  final doj = ref.watch(authProvider.select((s) => s.employee?.dateOfJoining));
+  final notifier = ReportsNotifier(
+    repo,
+    employeeId: empId,
+    dateOfJoining: doj,
+  );
+  ref.listen(
+    attendanceProvider.select(
+      (s) => (
+        s.currentSession?.id,
+        s.currentSession?.activeStatus,
+        s.currentSession?.confirmedWorkingMinutes,
+      ),
+    ),
+    (_, _) => notifier.refresh(),
+  );
+  return notifier;
 });

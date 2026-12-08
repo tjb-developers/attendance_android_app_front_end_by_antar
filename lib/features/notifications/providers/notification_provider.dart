@@ -50,7 +50,9 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
   NotificationNotifier(this.repository, this.employeeId)
     : super(const NotificationState()) {
     if (employeeId != null && employeeId!.isNotEmpty) {
-      loadNotifications();
+      // Do not fire tray popups for existing/old notifications on login/startup;
+      // baseline them into `seen` and only alert on new notifications arriving afterward.
+      loadNotifications(notifyTray: false);
       startPolling();
     }
   }
@@ -65,6 +67,7 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
   String get _key => 'portal.announcements.read.$employeeId';
   String get _seenKey => 'portal.notifications.seen.$employeeId';
   String get _lastSeenAtKey => 'portal.notifications.last_seen_at.$employeeId';
+  String get _initializedKey => 'portal.notifications.initialized.$employeeId';
 
   void startPolling() {
     if (!ApiConfig.isConfigured || employeeId == null || employeeId!.isEmpty) {
@@ -143,6 +146,10 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       lastSeenIso = prefs.getString(_lastSeenAtKey);
+      if (lastSeenIso == null || lastSeenIso.isEmpty) {
+        lastSeenIso = DateTime.now().toUtc().toIso8601String();
+        await prefs.setString(_lastSeenAtKey, lastSeenIso);
+      }
     } catch (_) {}
     if (!_sseActive || !mounted) return;
 
@@ -310,22 +317,20 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
       final notices = await repository.load(employeeId!);
       Set<String> saved = {};
       Set<String> seen = {};
+      var isInitialized = false;
       SharedPreferences? prefs;
       try {
         prefs = await SharedPreferences.getInstance();
         saved = prefs.getStringList(_key)?.toSet() ?? {};
         seen = prefs.getStringList(_seenKey)?.toSet() ?? {};
+        isInitialized = prefs.getBool(_initializedKey) == true || seen.isNotEmpty;
       } catch (_) {}
 
-      if (notifyTray) {
-        final now = DateTime.now();
-        final isFirstSync = seen.isEmpty;
+      final isFirstSync = !isInitialized;
+      if (notifyTray && !isFirstSync) {
         final newUnread = notices.where((n) {
           if (n.read || saved.contains(n.id) || seen.contains(n.id)) {
             return false;
-          }
-          if (isFirstSync) {
-            return now.difference(n.sentAt).inHours.abs() <= 24;
           }
           return true;
         }).toList();
@@ -339,17 +344,21 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
         }
       }
 
-      if (prefs != null && notices.isNotEmpty) {
+      if (prefs != null) {
         final updatedSeen = {...seen, ...notices.map((n) => n.id)};
-        final latestSent = notices
-            .map((n) => n.sentAt)
-            .reduce((a, b) => a.isAfter(b) ? a : b);
+        final nowUtc = DateTime.now().toUtc();
+        final latestSent = notices.isNotEmpty
+            ? notices
+                  .map((n) => n.sentAt.toUtc())
+                  .reduce((a, b) => a.isAfter(b) ? a : b)
+            : nowUtc;
+        final cursor = latestSent.isAfter(nowUtc) ? latestSent : nowUtc;
         try {
-          await prefs.setStringList(_seenKey, updatedSeen.toList());
-          await prefs.setString(
-            _lastSeenAtKey,
-            latestSent.toUtc().toIso8601String(),
-          );
+          await prefs.setBool(_initializedKey, true);
+          if (notices.isNotEmpty) {
+            await prefs.setStringList(_seenKey, updatedSeen.toList());
+          }
+          await prefs.setString(_lastSeenAtKey, cursor.toIso8601String());
         } catch (_) {}
       }
 

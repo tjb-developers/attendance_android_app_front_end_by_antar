@@ -12,6 +12,7 @@ class Employee {
   final Office? assignedOffice;
   final String? profilePhotoUrl;
   final DateTime? dateOfBirth;
+  final DateTime? dateOfJoining;
   final String? residentialAddress;
   final String? locality;
   final String? city;
@@ -31,6 +32,7 @@ class Employee {
     this.assignedOffice,
     this.profilePhotoUrl,
     this.dateOfBirth,
+    this.dateOfJoining,
     this.residentialAddress,
     this.locality,
     this.city,
@@ -40,8 +42,46 @@ class Employee {
     this.status = 'active',
   });
 
+  static DateTime? _parseCalendarDate(dynamic raw) {
+    if (raw == null) return null;
+    final text = raw.toString().trim();
+    if (text.isEmpty || text.toLowerCase() == 'null') return null;
+
+    // YYYY-MM-DD or ISO timestamp (take first 10 chars so UTC midnight doesn't shift day)
+    final ymdMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(text);
+    if (ymdMatch != null) {
+      return DateTime(
+        int.parse(ymdMatch.group(1)!),
+        int.parse(ymdMatch.group(2)!),
+        int.parse(ymdMatch.group(3)!),
+      );
+    }
+
+    // DD-MM-YYYY or DD/MM/YYYY
+    final dmyMatch =
+        RegExp(r'^(\d{2})[-/](\d{2})[-/](\d{4})$').firstMatch(text);
+    if (dmyMatch != null) {
+      return DateTime(
+        int.parse(dmyMatch.group(3)!),
+        int.parse(dmyMatch.group(2)!),
+        int.parse(dmyMatch.group(1)!),
+      );
+    }
+
+    final parsed = DateTime.tryParse(text);
+    if (parsed == null) return null;
+    final local = text.contains('T') ? parsed.toLocal() : parsed;
+    return DateTime(local.year, local.month, local.day);
+  }
+
   factory Employee.fromJson(Map<String, dynamic> json, {Office? office}) {
-    final dobRaw = json['date_of_birth'] ?? json['emp_DOB'];
+    final dobRaw = json['emp_DOB'] ?? json['emp_dob'] ?? json['date_of_birth'];
+    final dojRaw =
+        json['emp_DOJ'] ??
+        json['emp_doj'] ??
+        json['date_of_joining'] ??
+        json['doj'] ??
+        json['joining_date'];
     final rawPhoto = (json['emp_photo_url'] ??
             json['photo_url'] ??
             json['profile_photo_url'] ??
@@ -96,8 +136,8 @@ class Employee {
       officeId: (json['office_id'] ?? json['officeId'] ?? '').toString(),
       assignedOffice: office,
       profilePhotoUrl: photoUrl,
-      dateOfBirth:
-          dobRaw != null ? DateTime.tryParse(dobRaw.toString()) : null,
+      dateOfBirth: _parseCalendarDate(dobRaw),
+      dateOfJoining: _parseCalendarDate(dojRaw),
       residentialAddress:
           (json['residential_address'] ?? json['address'] ?? fallbackAddress)
               ?.toString(),
@@ -116,6 +156,7 @@ class Employee {
     String? mobileNumber,
     String? profilePhotoUrl,
     DateTime? dateOfBirth,
+    DateTime? dateOfJoining,
     String? residentialAddress,
     String? locality,
     String? city,
@@ -133,6 +174,7 @@ class Employee {
       assignedOffice: assignedOffice,
       profilePhotoUrl: profilePhotoUrl ?? this.profilePhotoUrl,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
+      dateOfJoining: dateOfJoining ?? this.dateOfJoining,
       residentialAddress: residentialAddress ?? this.residentialAddress,
       locality: locality ?? this.locality,
       city: city ?? this.city,
@@ -154,6 +196,7 @@ class Employee {
       'office_id': officeId,
       'profile_photo_url': profilePhotoUrl,
       'date_of_birth': dateOfBirth?.toIso8601String(),
+      'emp_DOJ': dateOfJoining?.toIso8601String().split('T').first,
       'residential_address': residentialAddress,
       'emp_locality': locality,
       'emp_city': city,

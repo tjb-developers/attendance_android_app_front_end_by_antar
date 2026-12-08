@@ -1,6 +1,6 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crop_your_image/crop_your_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -190,6 +190,15 @@ class ProfileScreen extends ConsumerWidget {
                     ),
                     const Divider(height: 24, color: portalLine),
                     _ContactRow(
+                      Icons.work_history_outlined,
+                      'Date of Joining',
+                      officer.dateOfJoining == null
+                          ? '—'
+                          : DateFormat('dd MMMM yyyy')
+                                .format(officer.dateOfJoining!),
+                    ),
+                    const Divider(height: 24, color: portalLine),
+                    _ContactRow(
                       Icons.phone_android_rounded,
                       'Mobile Number',
                       officer.mobileNumber,
@@ -299,51 +308,70 @@ class _ContactRow extends StatelessWidget {
   );
 }
 
-class _OfficerPhoto extends StatefulWidget {
+class _OfficerPhoto extends ConsumerStatefulWidget {
   const _OfficerPhoto({super.key, required this.officer});
   final Employee officer;
   @override
-  State<_OfficerPhoto> createState() => _OfficerPhotoState();
+  ConsumerState<_OfficerPhoto> createState() => _OfficerPhotoState();
 }
 
-class _OfficerPhotoState extends State<_OfficerPhoto> {
-  Uint8List? _local;
+class _OfficerPhotoState extends ConsumerState<_OfficerPhoto> {
   bool _busy = false;
-  String get _key => 'portal.profile.photo.${widget.officer.id}';
+  static const _pendingPhoto = 'portal.profile.pendingPhotoOwner';
+  final _picker = ImagePicker();
 
   @override
   void initState() {
     super.initState();
-    _restore();
+    _cleanupAndRecoverLost();
   }
 
-  static const _pendingPhoto = 'portal.profile.pendingPhotoOwner';
-  final _picker = ImagePicker();
-
-  Future<void> _restore() async {
+  Future<void> _cleanupAndRecoverLost() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!mounted || _busy) return;
-      final raw = prefs.getString(_key);
-      if (raw != null && _local == null)
-        setState(() => _local = base64Decode(raw));
+      // Remove any legacy locally cached photo so live backend URL is always used.
+      await prefs.remove('portal.profile.photo.${widget.officer.id}');
       if (prefs.getString(_pendingPhoto) == widget.officer.id) {
         final lost = await _picker.retrieveLostData();
+        await prefs.remove(_pendingPhoto);
         if (!mounted) return;
         final recovered = lost.files?.firstOrNull;
-        if (recovered != null) await _save(recovered, prefs);
-        await prefs.remove(_pendingPhoto);
+        if (recovered != null) {
+          final bytes = await recovered.readAsBytes();
+          if (mounted) await _openCropAndUpload(bytes);
+        }
       }
     } on Exception {
-      // The saved employee photo remains available when a picker result expires.
+      // Ignore recovery issues if picker state expired.
     }
   }
 
-  Future<void> _save(XFile file, SharedPreferences prefs) async {
-    final key = _key;
-    final bytes = await file.readAsBytes();
-    await prefs.setString(key, base64Encode(bytes));
-    if (mounted) setState(() => _local = bytes);
+  Future<void> _openCropAndUpload(Uint8List originalBytes) async {
+    final previousUrl = widget.officer.profilePhotoUrl;
+    final uploaded = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _PhotoCropUploadDialog(
+        originalBytes: originalBytes,
+        onUpload: (croppedBytes) => ref
+            .read(authProvider.notifier)
+            .uploadProfilePhoto(
+              bytes: croppedBytes,
+              filename: 'profile_${widget.officer.id}.png',
+              mimeSubtype: 'png',
+            ),
+      ),
+    );
+    if (uploaded == true && mounted) {
+      if (previousUrl != null && previousUrl.isNotEmpty) {
+        PaintingBinding.instance.imageCache.evict(NetworkImage(previousUrl));
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Profile photo uploaded successfully!'),
+        ),
+      );
+    }
   }
 
   Future<void> _choose() async {
@@ -368,11 +396,13 @@ class _OfficerPhotoState extends State<_OfficerPhoto> {
               ListTile(
                 leading: const PortalIcon(Icons.photo_camera_outlined),
                 title: const Text('Take a photo'),
+                subtitle: const Text('Capture using camera'),
                 onTap: () => Navigator.pop(sheet, ImageSource.camera),
               ),
               ListTile(
                 leading: const PortalIcon(Icons.photo_library_outlined),
                 title: const Text('Choose from gallery'),
+                subtitle: const Text('Select photo to crop and upload'),
                 onTap: () => Navigator.pop(sheet, ImageSource.gallery),
               ),
             ],
@@ -386,24 +416,29 @@ class _OfficerPhotoState extends State<_OfficerPhoto> {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       await prefs.setString(_pendingPhoto, widget.officer.id);
+      XFile? file;
       try {
-        final file = await _picker.pickImage(
+        file = await _picker.pickImage(
           source: source,
-          maxWidth: 400,
-          maxHeight: 400,
-          imageQuality: 84,
+          maxWidth: 1024,
+          maxHeight: 1024,
+          imageQuality: 90,
         );
-        if (file != null && mounted) await _save(file, prefs);
       } finally {
         await prefs.remove(_pendingPhoto);
       }
+      if (file != null && mounted) {
+        final bytes = await file.readAsBytes();
+        if (mounted) await _openCropAndUpload(bytes);
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not update your photo. Please try again.'),
+            content: Text('Could not open photo picker. Please try again.'),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -412,11 +447,8 @@ class _OfficerPhotoState extends State<_OfficerPhoto> {
   @override
   Widget build(BuildContext context) {
     final url = widget.officer.profilePhotoUrl;
-    final ImageProvider? picture = _local != null
-        ? MemoryImage(_local!)
-        : url != null && url.isNotEmpty
-        ? NetworkImage(url)
-        : null;
+    final ImageProvider? picture =
+        (url != null && url.isNotEmpty) ? NetworkImage(url) : null;
     return SizedBox.square(
       dimension: 80,
       child: Stack(
@@ -458,6 +490,301 @@ class _OfficerPhotoState extends State<_OfficerPhoto> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PhotoCropUploadDialog extends StatefulWidget {
+  const _PhotoCropUploadDialog({
+    required this.originalBytes,
+    required this.onUpload,
+  });
+
+  final Uint8List originalBytes;
+  final Future<void> Function(Uint8List croppedBytes) onUpload;
+
+  @override
+  State<_PhotoCropUploadDialog> createState() => _PhotoCropUploadDialogState();
+}
+
+class _PhotoCropUploadDialogState extends State<_PhotoCropUploadDialog> {
+  final _cropController = CropController();
+  bool _editorReady = false;
+  bool _cropping = false;
+  bool _uploading = false;
+  Uint8List? _croppedBytes;
+  String? _error;
+
+  void _triggerCrop() {
+    if (!_editorReady || _cropping || _uploading) return;
+    setState(() {
+      _cropping = true;
+      _error = null;
+    });
+    _cropController.cropCircle();
+  }
+
+  Future<void> _submitUpload() async {
+    final bytes = _croppedBytes;
+    if (bytes == null || _uploading) return;
+    setState(() {
+      _uploading = true;
+      _error = null;
+    });
+    try {
+      await widget.onUpload(bytes);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _uploading = false;
+        _error = e.toString().replaceAll('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showingPreview = _croppedBytes != null;
+    return PopScope(
+      canPop: !_cropping && !_uploading,
+      child: Dialog.fullscreen(
+        child: Scaffold(
+          backgroundColor: portalNavy,
+          appBar: AppBar(
+            backgroundColor: portalNavy,
+            foregroundColor: Colors.white,
+            leading: IconButton(
+              icon: const Icon(Icons.close_rounded),
+              onPressed: (_cropping || _uploading)
+                  ? null
+                  : () => Navigator.of(context).pop(false),
+            ),
+            title: Text(
+              showingPreview ? 'Preview & Upload Photo' : 'Crop Profile Photo',
+              style: portalType(
+                17,
+                color: Colors.white,
+                weight: FontWeight.w700,
+              ),
+            ),
+          ),
+          body: SafeArea(
+            child: Column(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: showingPreview
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(4),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: portalTeal,
+                                          width: 3,
+                                        ),
+                                      ),
+                                      child: CircleAvatar(
+                                        radius: 110,
+                                        backgroundColor: const Color(
+                                          0xffd6ebff,
+                                        ),
+                                        backgroundImage: MemoryImage(
+                                          _croppedBytes!,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_uploading)
+                                      Container(
+                                        width: 228,
+                                        height: 228,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Colors.black.withValues(
+                                            alpha: 0.55,
+                                          ),
+                                        ),
+                                        child: const Center(
+                                          child: SizedBox(
+                                            width: 48,
+                                            height: 48,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 3.5,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  _uploading
+                                      ? 'Uploading photo, please wait...'
+                                      : 'Ready to upload this photo to your profile.',
+                                  style: portalType(
+                                    13.5,
+                                    color: _uploading
+                                        ? Colors.white
+                                        : Colors.white70,
+                                    weight: _uploading
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
+                          )
+                        : Stack(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Crop(
+                                controller: _cropController,
+                                image: widget.originalBytes,
+                                withCircleUi: true,
+                                aspectRatio: 1,
+                                baseColor: const Color(0xff0b192c),
+                                maskColor: Colors.black.withValues(alpha: 0.65),
+                                onStatusChanged: (status) {
+                                  if (status == CropStatus.ready &&
+                                      !_editorReady &&
+                                      mounted) {
+                                    setState(() => _editorReady = true);
+                                  }
+                                },
+                                onCropped: (result) {
+                                  if (!mounted) return;
+                                  switch (result) {
+                                    case CropSuccess(:final croppedImage):
+                                      setState(() {
+                                        _croppedBytes = croppedImage;
+                                        _cropping = false;
+                                        _error = null;
+                                      });
+                                    case CropFailure(:final cause):
+                                      setState(() {
+                                        _cropping = false;
+                                        _error = 'Crop failed: $cause';
+                                      });
+                                  }
+                                },
+                              ),
+                            ),
+                            if (!_editorReady || _cropping)
+                              const Center(
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: portalType(
+                      12.5,
+                      color: const Color(0xffffb4ab),
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.25),
+                ),
+                child: Row(
+                  children: [
+                    if (showingPreview)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white38),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: _uploading
+                              ? null
+                              : () => setState(() {
+                                  _croppedBytes = null;
+                                  _error = null;
+                                }),
+                          icon: const Icon(Icons.crop_rounded),
+                          label: const Text('Re-crop'),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white38),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: _cropping
+                              ? null
+                              : () => Navigator.of(context).pop(false),
+                          child: const Text('Cancel'),
+                        ),
+                      ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: portalTeal,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        onPressed: showingPreview
+                            ? (_uploading ? null : _submitUpload)
+                            : ((!_editorReady || _cropping)
+                                  ? null
+                                  : _triggerCrop),
+                        icon: (_cropping || _uploading)
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Icon(
+                                showingPreview
+                                    ? Icons.cloud_upload_outlined
+                                    : Icons.crop_rounded,
+                              ),
+                        label: Text(
+                          showingPreview
+                              ? (_uploading ? 'Uploading...' : 'Upload Photo')
+                              : (_cropping ? 'Cropping...' : 'Crop & Preview'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
       ),
     );
   }

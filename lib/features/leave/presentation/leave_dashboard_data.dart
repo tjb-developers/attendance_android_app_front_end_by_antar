@@ -25,7 +25,7 @@ class LeaveBalance {
         .toUpperCase();
     final label = switch (code) {
       'CL' => 'Casual Leave',
-      'PL' => 'Privilege Leave',
+      'PL' => 'Paid Leave',
       'EL' => 'Earned Leave',
       _ => code,
     };
@@ -44,7 +44,7 @@ class LeaveBalance {
 final leaveEntitlementsStateProvider = StateProvider<List<LeaveBalance>>(
   (ref) => const [
     LeaveBalance('CL', 'Casual Leave', null, null),
-    LeaveBalance('PL', 'Privilege Leave', null, null),
+    LeaveBalance('PL', 'Paid Leave', null, null),
     LeaveBalance('EL', 'Earned Leave', null, null),
   ],
 );
